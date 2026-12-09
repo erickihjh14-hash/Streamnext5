@@ -88,6 +88,7 @@ object SourceHealthScanner {
     private const val PREFS_NAME = "streamnext_source_health_v1"
     private const val KEY_RECORDS_JSON = "records_json"
     private const val KEY_HIDE_DEAD = "hide_dead_sources"
+    private const val KEY_HIDE_DEAD_MIGRATED_V2 = "hide_dead_sources_migrated_v2"
     private const val KEY_AUTO_SCAN_STARTUP = "auto_scan_startup"
     private const val KEY_LAST_SCAN_MS = "last_scan_ms"
     private const val PROBE_TIMEOUT_MS = 3_600L
@@ -119,7 +120,18 @@ object SourceHealthScanner {
     fun init(context: Context) {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
-        val hideDead = sp.getBoolean(KEY_HIDE_DEAD, true)
+        // Migración única: ocultar "caídas" era el default y hacía desaparecer
+        // ~78 de 134 sitios (un sondeo GET simple no detecta que el sitio
+        // responde por WebView). A partir de aquí se muestran todos; el usuario
+        // puede volver a activar el filtro desde el panel de salud de fuentes.
+        val hideDeadMigrated = sp.getBoolean(KEY_HIDE_DEAD_MIGRATED_V2, false)
+        if (!hideDeadMigrated) {
+            sp.edit()
+                .putBoolean(KEY_HIDE_DEAD_MIGRATED_V2, true)
+                .putBoolean(KEY_HIDE_DEAD, false)
+                .apply()
+        }
+        val hideDead = sp.getBoolean(KEY_HIDE_DEAD, false)
         val autoScanStartup = sp.getBoolean(KEY_AUTO_SCAN_STARTUP, true)
         val lastScanMs = sp.getLong(KEY_LAST_SCAN_MS, 0L)
         val restored = parseRecordsJson(sp.getString(KEY_RECORDS_JSON, null))

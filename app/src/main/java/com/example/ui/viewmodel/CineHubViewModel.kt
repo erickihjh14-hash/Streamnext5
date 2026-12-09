@@ -1001,7 +1001,13 @@ class CineHubViewModel(
             }
         val enabledIds = _enabledPresetIds.value
         val enabledPresets = PresetSources.presetProviders.filter { it.id in enabledIds }
-        val alivePresets = enabledPresets.filterNot { SourceHealthScanner.isSourceHiddenAsDead(it.id) }
+        // Un sitio marcado DEAD por un sondeo rápido YA NO se excluye de la
+        // búsqueda global: ese sondeo es un simple GET que Cloudflare/bot-wall
+        // bloquea con 403/timeout aunque el sitio funcione perfecto por WebView
+        // o con cabeceras reales (era así como desaparecían ~78 de 134 sitios).
+        // El estado DEAD solo baja su prioridad (priorityRank) para no gastar la
+        // primera ola en hosts que no respondieron al sondeo.
+        val alivePresets = enabledPresets
         val candidatePresets = if (alivePresets.isNotEmpty() || custom.isNotEmpty() || enabledAddons.isNotEmpty()) {
             alivePresets
         } else {

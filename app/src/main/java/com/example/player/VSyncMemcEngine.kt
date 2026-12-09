@@ -138,30 +138,46 @@ internal class VSyncMemcRenderer(
     private var slotQueued: GlFboSlot? = null
     // FBOs de flujo: los escribe SOLO flowThread (rotación), el hilo de render
     // únicamente los muestrea → volatile para visibilidad entre hilos.
-    @Volatile private var coarseFlowFbo: GlFboSlot? = null
-    @Volatile private var fineFlowFbo: GlFboSlot? = null
-    @Volatile private var prevFineFlowFbo: GlFboSlot? = null
-    /** Par congelado que consume el hilo de flujo (inmune a la rotación de slots). */
-    private var snapPrevSlot: GlFboSlot? = null
-    private var snapCurrSlot: GlFboSlot? = null
+
+    /**
+     * Anillo de 3 FBOs de flujo (grueso + fino). El hilo de flujo escribe
+     * flowXRing[seq % 3] y NUNCA cambia las referencias: el render recibe los
+     * IDs de textura ya entregados → sin carreras de referencia entre hilos.
+     */
+    private val flowCoarseRing = arrayOfNulls<GlFboSlot>(3)
+    private val flowFineRing = arrayOfNulls<GlFboSlot>(3)
+
+    /**
+     * Doble buffer de pares congelados (snapshots). El present SIEMPRE muestrea
+     * el par cuyo flujo ya fue entregado, así que la imagen nunca se sintetiza
+     * con el flujo de otro par (esa desalineación era la "vibración").
+     */
+    private val snapPrevRing = arrayOfNulls<GlFboSlot>(2)
+    private val snapCurrRing = arrayOfNulls<GlFboSlot>(2)
+
+    /** Estado del par actualmente presentable (entregado por el hilo de flujo). */
+    @Volatile private var presentIdx = 0
+    @Volatile private var presentPairSeq = -1
+    @Volatile private var hasPresentablePair = false
+    @Volatile private var presentFineTexId = 0
+    @Volatile private var presentPrevFineTexId = 0
+    @Volatile private var presentCoarseTexId = 0
+    @Volatile private var presentUseCoarseAsFlow = false
 
     private var allocatedVideoW = 0
     private var allocatedVideoH = 0
+    private var maxGlTextureSize = 4096
     private var surfaceWidth = 0
     private var surfaceHeight = 0
     private var capturedFrameCount = 0
     private var hasPair = false
     private var hasQueuedSlot = false
-    @Volatile private var hasFlowReady = false
     @Volatile private var hasPrevFlow = false
     private var lastAppliedSurfaceHz = 0f
     private var lastRenderedSnapshot: LiveVideoEnhancementSnapshot? = null
-    private var maxGlTextureSize = 4096
-
-    // Live FPS telemetry window (updated every 500ms)
+    private var lastPublishedOutputFps = 0
     private var fpsWindowStartNs = 0L
     private var fpsWindowSwapCount = 0
-    private var lastPublishedOutputFps = 0
     private var lastChoreographerNs = 0L
     private var smoothedVsyncPeriodNs = 0.0
 
@@ -187,7 +203,6 @@ internal class VSyncMemcRenderer(
     // flowComputeEmaMs se escribe en el hilo de render (al recibir la entrega) y
     // se lee en el hilo de flujo (decisión fino vs grueso).
     @Volatile private var flowComputeEmaMs = 0.0
-    @Volatile private var useCoarseAsFlow = false
     @Volatile private var flowJobSeq = 0
     private var lastFrameRateReapplyNs = 0L
     private var transientErrorCount = 0
@@ -435,7 +450,6 @@ internal class VSyncMemcRenderer(
                 capturedFrameCount = 1
                 hasPair = false
                 hasQueuedSlot = false
-                hasFlowReady = false
             } else if (capturedFrameCount == 1 || immediatePromote) {
                 // Shift current -> prev and capture new frame into current immediately
                 val prev = slotPrev ?: return
@@ -589,24 +603,29 @@ internal class VSyncMemcRenderer(
         val prev = slotPrev ?: return
         val curr = slotCurr ?: return
         if (!hasPair) return
-        val snapPrev = snapPrevSlot ?: return
-        val snapCurr = snapCurrSlot ?: return
         val handler = flowHandler ?: return
 
-        if (!flowThreadReady || flowEglContext == EGL14.EGL_NO_CONTEXT) {
-            computeMotionFieldForActivePairInline()
-            return
-        }
+        // Escribir en el buffer que NO está presentándose ahora mismo.
+        val writeIdx = 1 - presentIdx
+        val snapPrev = snapPrevRing[writeIdx] ?: return
+        val snapCurr = snapCurrRing[writeIdx] ?: return
 
         copySlotToSnapshot(prev, snapPrev)
         copySlotToSnapshot(curr, snapCurr)
 
         val seq = ++flowJobSeq
+
+        if (!flowThreadReady || flowEglContext == EGL14.EGL_NO_CONTEXT) {
+            // Sin hilo compartido: calcular en línea y entregar (mismo hilo).
+            runFlowPassesInline(seq, writeIdx)
+            return
+        }
+
         // Un solo trabajo en cola: el par más reciente es el único que importa.
         handler.removeCallbacksAndMessages(null)
         handler.post {
             if (isReleased || seq != flowJobSeq) return@post
-            runFlowPassesOnFlowThread(seq)
+            runFlowPassesOnFlowThread(seq, writeIdx)
         }
     }
 
@@ -656,27 +675,29 @@ internal class VSyncMemcRenderer(
      * Escribe en los FBOs de flujo (objetos compartidos: solo este hilo escribe,
      * el de render únicamente los muestrea) y entrega el resultado al render.
      */
-    private fun runFlowPassesOnFlowThread(seq: Int) {
+    /**
+     * Cuerpo del cálculo de flujo, ejecutado en [flowThread] sobre los snapshots.
+     * Escribe en las entradas [seq % 3] del anillo (nunca cambia referencias) y
+     * entrega los IDs resultantes al hilo de render.
+     */
+    private fun runFlowPassesOnFlowThread(seq: Int, snapIdx: Int) {
         val flowStartNs = System.nanoTime()
-        val prev = snapPrevSlot ?: return
-        val curr = snapCurrSlot ?: return
-        val coarse = coarseFlowFbo ?: return
-        val fine = fineFlowFbo ?: return
-        val prevFine = prevFineFlowFbo ?: return
+        val prev = snapPrevRing[snapIdx] ?: return
+        val curr = snapCurrRing[snapIdx] ?: return
+        val coarse = flowCoarseRing[seq % 3] ?: return
+        val fine = flowFineRing[seq % 3] ?: return
+        val prevFine = flowFineRing[(seq + 2) % 3] ?: return
         if (isReleased) return
 
         if (flowPbufferSurface != EGL14.EGL_NO_SURFACE && flowEglContext != EGL14.EGL_NO_CONTEXT) {
             EGL14.eglMakeCurrent(eglDisplay, flowPbufferSurface, flowPbufferSurface, flowEglContext)
         }
 
-        // Rotate previous flow history cleanly in O(1) before writing new fine flow
-        if (hasFlowReady) {
-            fineFlowFbo = prevFine
-            prevFineFlowFbo = fine
-            hasPrevFlow = true
+        val prevFlowTexId = if (presentPairSeq >= 0 && seq >= 1) {
+            (flowFineRing[(seq + 2) % 3]?.texId ?: dummyFlowTexId)
+        } else {
+            dummyFlowTexId
         }
-        val activeFineOut = fineFlowFbo ?: return
-        val prevFlowTexId = if (hasPrevFlow) (prevFineFlowFbo?.texId ?: dummyFlowTexId) else dummyFlowTexId
 
         // Pass B: Coarse Hierarchical Diamond Block-Matching (+-48px)
         val cProg = coarseFlowProgram ?: return
@@ -687,7 +708,7 @@ internal class VSyncMemcRenderer(
         bindTexture2D(1, curr.texId, cProg.uniform("uTexCurr"))
         bindTexture2D(2, prevFlowTexId, cProg.uniform("uTexPrevFlow"))
         GLES20.glUniform2f(cProg.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
-        GLES20.glUniform1f(cProg.uniform("uHasPrevFlow"), if (hasPrevFlow) 1.0f else 0.0f)
+        GLES20.glUniform1f(cProg.uniform("uHasPrevFlow"), if (presentPairSeq >= 0 && seq >= 1) 1.0f else 0.0f)
         drawQuad(cProg.posHandle)
 
         // Presupuesto: con el flujo FUERA del hilo de vsync, el presupuesto real
@@ -696,22 +717,17 @@ internal class VSyncMemcRenderer(
         // la cadencia. La EMA se actualiza en el hilo de render (un solo escritor).
         val runFinePass = flowComputeEmaMs <= 5.0
         if (!runFinePass) {
-            useCoarseAsFlow = true
-            hasFlowReady = true
-            deliverFlowResultToRender(seq, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
             return
         }
-        useCoarseAsFlow = false
 
         // Pass C: Fine 2-Stage Sub-Pixel Structure Tensor + Occlusion Verification
         val fProg = fineFlowProgram ?: run {
-            useCoarseAsFlow = true
-            hasFlowReady = true
-            deliverFlowResultToRender(seq, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
             return
         }
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, activeFineOut.fboId)
-        GLES20.glViewport(0, 0, activeFineOut.width, activeFineOut.height)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fine.fboId)
+        GLES20.glViewport(0, 0, fine.width, fine.height)
         GLES20.glUseProgram(fProg.programId)
         bindTexture2D(0, prev.texId, fProg.uniform("uTexPrev"))
         bindTexture2D(1, curr.texId, fProg.uniform("uTexCurr"))
@@ -720,40 +736,23 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform2f(fProg.uniform("uCoarseTexelSize"), 1.0f / coarse.width, 1.0f / coarse.height)
         drawQuad(fProg.posHandle)
 
-        hasFlowReady = true
-        deliverFlowResultToRender(seq, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+        deliverFlowResultToRender(seq, snapIdx, false, (System.nanoTime() - flowStartNs) / 1_000_000.0)
     }
 
-    /** Entrega el resultado al hilo de render (único escritor de la EMA/flags). */
-    private fun deliverFlowResultToRender(seq: Int, elapsedMs: Double) {
-        val render = renderHandler
-        render.post {
-            if (isReleased || seq != flowJobSeq) return@post
-            flowComputeEmaMs = if (flowComputeEmaMs <= 0.0) elapsedMs else flowComputeEmaMs * 0.85 + elapsedMs * 0.15
-            // El flujo escrito por el hilo dedicado ya es muestreable.
-            hasFlowReady = true
+    /** Igual que [runFlowPassesOnFlowThread] pero en el hilo de render (sin contexto compartido). */
+    private fun runFlowPassesInline(seq: Int, snapIdx: Int) {
+        val flowStartNs = System.nanoTime()
+        val prev = snapPrevRing[snapIdx] ?: return
+        val curr = snapCurrRing[snapIdx] ?: return
+        val coarse = flowCoarseRing[seq % 3] ?: return
+        val fine = flowFineRing[seq % 3] ?: return
+        if (isReleased) return
+
+        val prevFlowTexId = if (presentPairSeq >= 0 && seq >= 1) {
+            (flowFineRing[(seq + 2) % 3]?.texId ?: dummyFlowTexId)
+        } else {
+            dummyFlowTexId
         }
-    }
-
-    /**
-     * Último recurso: cálculo en el hilo de render (dispositivos sin contexto
-     * compartido). Sigue siendo correcto, solo consume ticks de vsync.
-     */
-    private fun computeMotionFieldForActivePairInline() {
-        val prev = slotPrev ?: return
-        val curr = slotCurr ?: return
-        val coarse = coarseFlowFbo ?: return
-        val fine = fineFlowFbo ?: return
-        val prevFine = prevFineFlowFbo ?: return
-
-        if (hasFlowReady) {
-            fineFlowFbo = prevFine
-            prevFineFlowFbo = fine
-            hasPrevFlow = true
-        }
-        val activeFineOut = fineFlowFbo ?: return
-        val prevFlowTexId = if (hasPrevFlow) (prevFineFlowFbo?.texId ?: dummyFlowTexId) else dummyFlowTexId
-
         val cProg = coarseFlowProgram ?: return
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, coarse.fboId)
         GLES20.glViewport(0, 0, coarse.width, coarse.height)
@@ -762,24 +761,20 @@ internal class VSyncMemcRenderer(
         bindTexture2D(1, curr.texId, cProg.uniform("uTexCurr"))
         bindTexture2D(2, prevFlowTexId, cProg.uniform("uTexPrevFlow"))
         GLES20.glUniform2f(cProg.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
-        GLES20.glUniform1f(cProg.uniform("uHasPrevFlow"), if (hasPrevFlow) 1.0f else 0.0f)
+        GLES20.glUniform1f(cProg.uniform("uHasPrevFlow"), if (presentPairSeq >= 0 && seq >= 1) 1.0f else 0.0f)
         drawQuad(cProg.posHandle)
 
         val runFinePass = flowComputeEmaMs <= 5.0
         if (!runFinePass) {
-            useCoarseAsFlow = true
-            hasFlowReady = true
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
             return
         }
-        useCoarseAsFlow = false
-
         val fProg = fineFlowProgram ?: run {
-            useCoarseAsFlow = true
-            hasFlowReady = true
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
             return
         }
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, activeFineOut.fboId)
-        GLES20.glViewport(0, 0, activeFineOut.width, activeFineOut.height)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fine.fboId)
+        GLES20.glViewport(0, 0, fine.width, fine.height)
         GLES20.glUseProgram(fProg.programId)
         bindTexture2D(0, prev.texId, fProg.uniform("uTexPrev"))
         bindTexture2D(1, curr.texId, fProg.uniform("uTexCurr"))
@@ -787,15 +782,52 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform2f(fProg.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
         GLES20.glUniform2f(fProg.uniform("uCoarseTexelSize"), 1.0f / coarse.width, 1.0f / coarse.height)
         drawQuad(fProg.posHandle)
-        hasFlowReady = true
+        deliverFlowResultToRender(seq, snapIdx, false, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+    }
+
+    /**
+     * Entrega el flujo del par [seq] al hilo de render. Es MONÓTONA: si el par
+     * ya presentado es más nuevo (entregas fuera de orden), se descarta, así la
+     * imagen nunca retrocede. El present solo sintetiza con el flujo de su par.
+     */
+    private fun deliverFlowResultToRender(seq: Int, snapIdx: Int, coarseOnly: Boolean, elapsedMs: Double) {
+        val fine = flowFineRing[seq % 3] ?: return
+        val coarse = flowCoarseRing[seq % 3] ?: return
+        val prevFine = flowFineRing[(seq + 2) % 3]
+        val fineTexId = fine.texId
+        val coarseTexId = coarse.texId
+        val prevFineTexId = prevFine?.texId ?: dummyFlowTexId
+        val render = renderHandler
+        render.post {
+            if (isReleased) return@post
+            flowComputeEmaMs = if (flowComputeEmaMs <= 0.0) elapsedMs else flowComputeEmaMs * 0.85 + elapsedMs * 0.15
+            if (seq <= presentPairSeq) return@post
+            presentIdx = snapIdx
+            presentPairSeq = seq
+            hasPresentablePair = true
+            presentFineTexId = fineTexId
+            presentPrevFineTexId = prevFineTexId
+            presentCoarseTexId = coarseTexId
+            presentUseCoarseAsFlow = coarseOnly
+        }
     }
 
     private fun renderPresentPass(snap: LiveVideoEnhancementSnapshot, alpha: Float) {
         val prog = presentProgram ?: return
         val curr = slotCurr ?: return
-        val prev = slotPrev ?: curr
-        val fine = fineFlowFbo
-        val prevFine = prevFineFlowFbo
+        // Muestrear SIEMPRE el par cuyo flujo ya fue entregado: si el flujo del
+        // par más nuevo aún no está listo, seguimos presentando el anterior (su
+        // flujo sí coincide) en lugar de sintetizar con flujo desalineado, que
+        // era exactamente la vibración que se veía en movimiento.
+        val idx = presentIdx
+        val snapPrev = snapPrevRing[idx]
+        val snapCurr = snapCurrRing[idx]
+        val useAlignedPair = hasPresentablePair && snapPrev != null && snapCurr != null
+        val prev = if (useAlignedPair) snapPrev else curr
+        val fineTexId = if (useAlignedPair) presentFineTexId else 0
+        val prevFineTexId = if (useAlignedPair) presentPrevFineTexId else 0
+        val coarseFlowTexId = if (useAlignedPair) presentCoarseTexId else 0
+        val coarseAsFlow = presentUseCoarseAsFlow
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, surfaceWidth.coerceAtLeast(1), surfaceHeight.coerceAtLeast(1))
@@ -816,21 +848,32 @@ internal class VSyncMemcRenderer(
 
         bindTexture2D(0, prev.texId, prog.uniform("uTexPrev"))
         bindTexture2D(1, curr.texId, prog.uniform("uTexCurr"))
-        // Si el pase fino se saltó por presupuesto, el present muestrea el flujo
-        // grueso (misma semántica de codificación RG/confianza/A) en vez de un
-        // flujo viejo de otro par de frames.
-        val activeFlow = if (useCoarseAsFlow) coarseFlowFbo else fine
-        bindTexture2D(2, if (hasFlowReady && activeFlow != null) activeFlow.texId else dummyFlowTexId, prog.uniform("uTexFlow"))
-        bindTexture2D(3, if (hasPrevFlow && prevFine != null) prevFine.texId else dummyFlowTexId, prog.uniform("uTexPrevFlow"))
+        // El flujo entregado para ESTE par (o textura neutra si aún no hay).
+        val activeFlowTexId = if (useAlignedPair) {
+            if (coarseAsFlow) coarseFlowTexId else fineTexId
+        } else {
+            0
+        }
+        bindTexture2D(2, if (activeFlowTexId != 0) activeFlowTexId else dummyFlowTexId, prog.uniform("uTexFlow"))
+        bindTexture2D(3, if (prevFineTexId != 0) prevFineTexId else dummyFlowTexId, prog.uniform("uTexPrevFlow"))
 
         GLES20.glUniform2f(prog.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
-        val flowW = (activeFlow?.width ?: 1).coerceAtLeast(1)
-        val flowH = (activeFlow?.height ?: 1).coerceAtLeast(1)
+        val flowW = (if (coarseAsFlow) 480 else 800).coerceAtLeast(1)
+        val flowH = (if (coarseAsFlow) 270 else 450).coerceAtLeast(1)
         GLES20.glUniform2f(prog.uniform("uFlowTexelSize"), 1.0f / flowW, 1.0f / flowH)
         GLES20.glUniform2f(prog.uniform("uInputSize"), curr.width.toFloat(), curr.height.toFloat())
-        GLES20.glUniform1f(prog.uniform("uHasPair"), if (hasPair && hasFlowReady) 1.0f else 0.0f)
-        GLES20.glUniform1f(prog.uniform("uHasPrevFlow"), if (hasPrevFlow) 1.0f else 0.0f)
-        GLES20.glUniform1f(prog.uniform("uAlpha"), alpha.coerceIn(0.0f, 1.0f))
+        GLES20.glUniform1f(prog.uniform("uHasPair"), if (useAlignedPair) 1.0f else 0.0f)
+        GLES20.glUniform1f(prog.uniform("uHasPrevFlow"), if (useAlignedPair && presentPairSeq >= 1) 1.0f else 0.0f)
+        // Alpha desplazado: mientras presentamos el par anterior (su flujo es el
+        // que coincide), la fase del pacer ya mide el intervalo del par nuevo,
+        // así que alpha+1 es la fase correcta del par presentado. Cuando el par
+        // presentado ya es el actual, se usa la fase tal cual.
+        val presentAlpha = if (presentPairSeq >= flowJobSeq) {
+            alpha
+        } else {
+            (alpha + 1.0f).coerceAtMost(1.0f)
+        }
+        GLES20.glUniform1f(prog.uniform("uAlpha"), presentAlpha.coerceIn(0.0f, 1.0f))
         GLES20.glUniform1f(prog.uniform("uInterpMethod"), snap.interpolationMethod.shaderId)
 
         val tuning = snap.tuning.normalized()
@@ -923,19 +966,27 @@ internal class VSyncMemcRenderer(
         slotPrev?.release()
         slotCurr?.release()
         slotQueued?.release()
-        coarseFlowFbo?.release()
-        fineFlowFbo?.release()
-        prevFineFlowFbo?.release()
-        snapPrevSlot?.release()
-        snapCurrSlot?.release()
+        for (i in 0..2) {
+            flowCoarseRing[i]?.release()
+            flowCoarseRing[i] = null
+            flowFineRing[i]?.release()
+            flowFineRing[i] = null
+        }
+        for (i in 0..1) {
+            snapPrevRing[i]?.release()
+            snapPrevRing[i] = null
+            snapCurrRing[i]?.release()
+            snapCurrRing[i] = null
+        }
+        hasPresentablePair = false
+        presentPairSeq = -1
+        presentUseCoarseAsFlow = false
 
         allocatedVideoW = targetW
         allocatedVideoH = targetH
         capturedFrameCount = 0
         hasPair = false
         hasQueuedSlot = false
-        hasFlowReady = false
-        hasPrevFlow = false
         pacer.reset()
         pacer.setDeclaredSourceFps(declaredSourceFps, LiveVideoEnhancementManager.currentSnapshot().playbackSpeed)
 
@@ -952,15 +1003,24 @@ internal class VSyncMemcRenderer(
         val coarseH = (targetH / 4).coerceIn(48, 270)
         val fineW = (targetW / 2).coerceIn(96, 800)
         val fineH = (targetH / 2).coerceIn(64, 450)
-        coarseFlowFbo = createFboSlot(coarseW, coarseH)
-        fineFlowFbo = createFboSlot(fineW, fineH)
-        prevFineFlowFbo = createFboSlot(fineW, fineH)
+        // Anillo de 3: el trabajo del par N escribe las entradas N%3 y lee
+        // (N-1)%3 como predictor temporal; el present recibe los IDs ya entregados.
+        for (i in 0..2) {
+            flowCoarseRing[i] = createFboSlot(coarseW, coarseH)
+            flowFineRing[i] = createFboSlot(fineW, fineH)
+        }
 
-        // Snapshots del par a resolución completa: los escribe el hilo de render
-        // (2 draws) y solo los lee el hilo de flujo → sin carreras con la
-        // rotación de slots.
-        snapPrevSlot = createFboSlot(targetW, targetH)
-        snapCurrSlot = createFboSlot(targetW, targetH)
+        // Doble buffer de pares congelados: el present muestrea siempre el par
+        // cuyo flujo ya fue entregado, así que la imagen nunca se sintetiza con
+        // el flujo de otro par (desalineación = "vibración" en movimiento).
+        for (i in 0..1) {
+            snapPrevRing[i] = createFboSlot(targetW, targetH)
+            snapCurrRing[i] = createFboSlot(targetW, targetH)
+        }
+        presentIdx = 0
+        presentPairSeq = -1
+        hasPresentablePair = false
+        presentUseCoarseAsFlow = false
     }
 
     /**
@@ -1102,9 +1162,6 @@ internal class VSyncMemcRenderer(
             slotPrev?.release()
             slotCurr?.release()
             slotQueued?.release()
-            coarseFlowFbo?.release()
-            fineFlowFbo?.release()
-            prevFineFlowFbo?.release()
             oesCaptureProgram?.delete()
             coarseFlowProgram?.delete()
             fineFlowProgram?.delete()
