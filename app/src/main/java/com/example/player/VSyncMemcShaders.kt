@@ -487,9 +487,32 @@ internal object VSyncMemcShaders {
                     }
                     activeVel = vAcc / max(wSum, 0.0001);
                     activeConf = clamp(cAcc / max(wSum, 0.0001), 0.12, 1.0);
+
+                    // Estabilización TEMPORAL del campo: promediar con el flujo
+                    // del par anterior cuando ambos coinciden elimina el ruido de
+                    // cuantización (8 bits) que hacía vibrar la imagen frame a
+                    // frame. Si difieren de verdad (corte o movimiento nuevo), se
+                    // toma el nuevo sin retraso.
+                    if (uHasPrevFlow > 0.5) {
+                        vec4 prevRaw = texture2D(uTexPrevFlow, uv);
+                        if (prevRaw.a < 0.5) {
+                            vec2 prevVel = decodeFlow48(prevRaw.rg, maxVel) * (0.45 + 0.55 * prevRaw.b);
+                            // Discrepancias medidas en PÍXELES (normalizado por texel)
+                            float agreePx = length((activeVel - prevVel) / safeTexel);
+                            float blend = (agreePx < 2.5) ? 0.45 : 0.0;
+                            activeVel = mix(activeVel, prevVel, blend);
+                        }
+                    }
+
+                    // Zona muerta de medio píxel: sin desplazamiento por debajo,
+                    // para que el ruido de cuantización no genere vibración en
+                    // escenas casi quietas.
+                    if (length(activeVel / safeTexel) < 0.5) {
+                        activeVel = vec2(0.0);
+                    }
+
                     // Fuerza de interpolación en vivo: 0 = sin deformar (frame
-                    // actual limpio), 1 = flujo completo. Antes no existía forma
-                    // de ajustar esto: el efecto era todo o nada.
+                    // actual limpio), 1 = flujo completo.
                     activeVel *= clamp(uWarpStrength, 0.0, 1.5);
 
                     // Effective interpolation phase (Method 2 = Cubic Easy-Ease Bezier)
@@ -514,15 +537,13 @@ internal object VSyncMemcShaders {
                     warpP = uvP;
                     warpC = uvC;
 
-                    // sampleCrisp solo con flujo confiable: con confianza baja
-                    // amplificaba los bloques de compresión (pixelado en movimiento).
-                    bool useCrisp = uInterpMethod < 0.5 && effAlpha > 0.04 && effAlpha < 0.96 && activeConf > 0.7;
-                    vec3 colP = useCrisp
-                        ? sampleCrisp(uTexPrev, uvP, safeTexel)
-                        : texture2D(uTexPrev, uvP).rgb;
-                    vec3 colC = useCrisp
-                        ? sampleCrisp(uTexCurr, uvC, safeTexel)
-                        : texture2D(uTexCurr, uvC).rgb;
+                    // Muestreo bilineal simple: el realce (sampleCrisp) sobre coordenadas
+                    // DEFORMADAS amplificaba el remuestreo del warp y hervía los
+                    // bordes frame a frame (vibración/shimmer). La nitidez fina
+                    // la pone el bloque DLSS/FSR, que sí corre sobre la imagen
+                    // final y no sobre taps desplazados.
+                    vec3 colP = texture2D(uTexPrev, uvP).rgb;
+                    vec3 colC = texture2D(uTexCurr, uvC).rgb;
 
                     // Occlusion-aware disocclusion shield prevents ghost halos around moving edges
                     float warpDiff = length(colC - colP);

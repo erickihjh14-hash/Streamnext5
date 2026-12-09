@@ -204,6 +204,18 @@ internal class VSyncMemcRenderer(
     // se lee en el hilo de flujo (decisión fino vs grueso).
     @Volatile private var flowComputeEmaMs = 0.0
     @Volatile private var flowJobSeq = 0
+    /**
+     * Alpha propio del motor, anclado a la ENTREGA del flujo del par presentado.
+     * El pacer sigue marcando la cadencia de salida, pero su fase se resetea al
+     * rotar slots — y las rotaciones ocurren también desde el hilo de decodificación
+     * —, así que esa fase dejaba de corresponder al par mostrado y la imagen
+     * oscilaba ("se movía de un lado a otro"). Este alpha sí corresponde siempre
+     * al par que se está sintetizando.
+     */
+    @Volatile private var presentPairStartNs = 0L
+    @Volatile private var presentPairPeriodNs = 0L
+    private var lastDeliveryNs = 0L
+    private var deliveryIntervalEmaNs = 0.0
     private var lastFrameRateReapplyNs = 0L
     private var transientErrorCount = 0
 
@@ -550,7 +562,12 @@ internal class VSyncMemcRenderer(
 
             if (decision.shouldRender && capturedFrameCount > 0) {
                 EGL14.eglMakeCurrent(eglDisplay, eglWindowSurface, eglWindowSurface, eglContext)
-                renderPresentPass(snap, decision.alpha)
+                // Alpha propio del motor: fase DENTRO del intervalo del par que
+                // realmente se está sintetizando. Si se usara la fase del pacer,
+                // cualquier rotación desde el hilo de decodificación la
+                // desincronizaría del par → oscilación de la imagen.
+                val engineAlpha = computeEngineAlpha(frameTimeNanos)
+                renderPresentPass(snap, engineAlpha)
                 runCatching {
                     EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, frameTimeNanos)
                 }
@@ -790,6 +807,22 @@ internal class VSyncMemcRenderer(
      * ya presentado es más nuevo (entregas fuera de orden), se descarta, así la
      * imagen nunca retrocede. El present solo sintetiza con el flujo de su par.
      */
+    /**
+     * Fase [0..1] dentro del intervalo del par presentado. Anclada a la entrega
+     * del flujo (no a la rotación de slots), con periodo adaptado al ritmo real
+     * de entregas: así el contenido NUNCA retrocede ni oscila, y si el flujo
+     * tarda más que el frame fuente, la imagen simplemente se mantiene (congelada
+     * unos ms) en lugar de saltar hacia adelante o hacia atrás.
+     */
+    private fun computeEngineAlpha(vsyncNs: Long): Float {
+        val startNs = presentPairStartNs
+        if (startNs <= 0L) return 1.0f
+        val periodNs = if (presentPairPeriodNs > 0L) presentPairPeriodNs.toDouble()
+        else pacer.currentSourcePeriodNs()
+        val elapsed = (vsyncNs - startNs).coerceAtLeast(0L)
+        return (elapsed / periodNs).toFloat().coerceIn(0.0f, 1.0f)
+    }
+
     private fun deliverFlowResultToRender(seq: Int, snapIdx: Int, coarseOnly: Boolean, elapsedMs: Double) {
         val fine = flowFineRing[seq % 3] ?: return
         val coarse = flowCoarseRing[seq % 3] ?: return
@@ -802,6 +835,21 @@ internal class VSyncMemcRenderer(
             if (isReleased) return@post
             flowComputeEmaMs = if (flowComputeEmaMs <= 0.0) elapsedMs else flowComputeEmaMs * 0.85 + elapsedMs * 0.15
             if (seq <= presentPairSeq) return@post
+            val nowNs = System.nanoTime()
+            // Anclar el alpha del par a esta entrega: el nuevo par arranca en
+            // fase 0 (= su frame previo = frame actual del par anterior), así que
+            // el cambio de par es CONTINUO, sin saltos ni oscilación.
+            if (lastDeliveryNs > 0L) {
+                val gap = nowNs - lastDeliveryNs
+                deliveryIntervalEmaNs = if (deliveryIntervalEmaNs <= 0.0) {
+                    gap.toDouble()
+                } else {
+                    deliveryIntervalEmaNs * 0.75 + gap * 0.25
+                }
+            }
+            lastDeliveryNs = nowNs
+            presentPairStartNs = nowNs
+            presentPairPeriodNs = deliveryIntervalEmaNs.toLong()
             presentIdx = snapIdx
             presentPairSeq = seq
             hasPresentablePair = true
@@ -864,16 +912,9 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform2f(prog.uniform("uInputSize"), curr.width.toFloat(), curr.height.toFloat())
         GLES20.glUniform1f(prog.uniform("uHasPair"), if (useAlignedPair) 1.0f else 0.0f)
         GLES20.glUniform1f(prog.uniform("uHasPrevFlow"), if (useAlignedPair && presentPairSeq >= 1) 1.0f else 0.0f)
-        // Alpha desplazado: mientras presentamos el par anterior (su flujo es el
-        // que coincide), la fase del pacer ya mide el intervalo del par nuevo,
-        // así que alpha+1 es la fase correcta del par presentado. Cuando el par
-        // presentado ya es el actual, se usa la fase tal cual.
-        val presentAlpha = if (presentPairSeq >= flowJobSeq) {
-            alpha
-        } else {
-            (alpha + 1.0f).coerceAtMost(1.0f)
-        }
-        GLES20.glUniform1f(prog.uniform("uAlpha"), presentAlpha.coerceIn(0.0f, 1.0f))
+        // El alpha que llega ya es el del motor (anclado a la entrega), así que
+        // corresponde siempre al par que se está sintetizando.
+        GLES20.glUniform1f(prog.uniform("uAlpha"), alpha.coerceIn(0.0f, 1.0f))
         GLES20.glUniform1f(prog.uniform("uInterpMethod"), snap.interpolationMethod.shaderId)
 
         val tuning = snap.tuning.normalized()
@@ -978,7 +1019,7 @@ internal class VSyncMemcRenderer(
             snapCurrRing[i]?.release()
             snapCurrRing[i] = null
         }
-        hasPresentablePair = false
+        hasPresentablePair = false; presentPairStartNs = 0L; presentPairPeriodNs = 0L; lastDeliveryNs = 0L; deliveryIntervalEmaNs = 0.0
         presentPairSeq = -1
         presentUseCoarseAsFlow = false
 
@@ -1019,7 +1060,7 @@ internal class VSyncMemcRenderer(
         }
         presentIdx = 0
         presentPairSeq = -1
-        hasPresentablePair = false
+        hasPresentablePair = false; presentPairStartNs = 0L; presentPairPeriodNs = 0L; lastDeliveryNs = 0L; deliveryIntervalEmaNs = 0.0
         presentUseCoarseAsFlow = false
     }
 

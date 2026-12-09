@@ -70,6 +70,9 @@ class VSyncPhasePacer {
     private var renderedStillHold: Boolean = false
     private var forceRedrawPending: Boolean = true
 
+    /** Periodo de frame fuente estimado (para el alpha propio del motor). */
+    fun currentSourcePeriodNs(): Double = smoothedSourcePeriodNs
+
     fun reset() {
         smoothedSourcePeriodNs = DEFAULT_24P_PERIOD_NS
         lastSourceArrivalNs = 0L
