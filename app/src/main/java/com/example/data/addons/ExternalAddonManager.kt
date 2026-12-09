@@ -17,6 +17,7 @@ object ExternalAddonManager {
 
     private const val PREFS_NAME = "streamnext_external_addons_v1"
     private const val KEY_ADDONS_JSON = "installed_addons_json"
+    private const val KEY_PRESETS_SEEDED_V1 = "preset_addons_seeded_v1"
 
     private var prefs: SharedPreferences? = null
 
@@ -27,6 +28,22 @@ object ExternalAddonManager {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
         _addonsFlow.value = parseAddonsJson(sp.getString(KEY_ADDONS_JSON, null))
+        seedPresetAddonsOnce(sp)
+    }
+
+    /**
+     * Preinstala los addons de fábrica UNA sola vez: si el usuario desinstala un
+     * preset, la bandera evita que reaparezca. Los addons que el usuario ya tenía
+     * (por id o por URL) nunca se duplican ni se sobrescriben.
+     */
+    private fun seedPresetAddonsOnce(sp: SharedPreferences) {
+        if (sp.getBoolean(KEY_PRESETS_SEEDED_V1, false)) return
+        val merged = PresetExternalAddons.mergeMissing(_addonsFlow.value)
+        if (merged.size != _addonsFlow.value.size) {
+            _addonsFlow.value = merged
+            persist()
+        }
+        sp.edit().putBoolean(KEY_PRESETS_SEEDED_V1, true).apply()
     }
 
     fun getEnabledAddons(): List<ExternalAddonConfig> =
