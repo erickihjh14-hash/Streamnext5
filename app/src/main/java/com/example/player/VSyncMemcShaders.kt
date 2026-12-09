@@ -520,20 +520,19 @@ internal object VSyncMemcShaders {
                         ? (a * a * (3.0 - 2.0 * a))
                         : a;
 
-                    // C1-continuous quadratic arc curvature from previous pair velocity
-                    vec2 curvedOffset = vec2(0.0);
-                    if (uHasPrevFlow > 0.5 && uInterpMethod < 0.5) {
-                        vec4 pf = texture2D(uTexPrevFlow, uv);
-                        if (pf.a < 0.5 && pf.b > 0.28) {
-                            vec2 vPrev = decodeFlow48(pf.rg, maxVel);
-                            vec2 curvedAccel = clamp(activeVel - vPrev, -safeTexel * 12.0, safeTexel * 12.0);
-                            float arcCurve = 0.5 * effAlpha * (1.0 - effAlpha);
-                            curvedOffset = curvedAccel * arcCurve * 0.55 * activeConf;
-                        }
-                    }
-
-                    vec2 uvP = clamp(uv - activeVel * effAlpha - curvedOffset, vec2(0.0), vec2(1.0));
-                    vec2 uvC = clamp(uv + activeVel * (1.0 - effAlpha) - curvedOffset, vec2(0.0), vec2(1.0));
+                    // SIN arco curvo de aceleración: el término anterior
+                    // (activeVel - velPrev) * 0.5*a*(1-a) * 0.55 desplazaba
+                    // AMBOS extremos en la misma dirección a mitad del
+                    // intervalo y devolvía el desplazamiento a cero en los
+                    // extremos: en cualquier aceleración (paneos que arrancan
+                    // o frenan) el objeto se abombaba lateralmente a mitad de
+                    // camino y volvía — balanceo visible, otra fuente de
+                    // "vibración". La interpolación correcta entre dos frames
+                    // reales es lineal con el flujo entre ellos; la
+                    // aceleración ya viene implícita en los flujos de los
+                    // pares siguientes.
+                    vec2 uvP = clamp(uv - activeVel * effAlpha, vec2(0.0), vec2(1.0));
+                    vec2 uvC = clamp(uv + activeVel * (1.0 - effAlpha), vec2(0.0), vec2(1.0));
                     warpP = uvP;
                     warpC = uvC;
 

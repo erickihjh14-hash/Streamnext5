@@ -1269,7 +1269,8 @@ class VideoEnhancementEngineTest {
             assertTrue(postShader.contains("uInputSize"))
             assertFalse(postShader.contains("exp("))
         }
-        assertTrue(fusedInterp.contains("curvedAccel"))
+        // Sin arco de aceleración: abombaba la trayectoria y vibraba.
+        assertFalse(fusedInterp.contains("curvedAccel"))
         assertTrue(fusedInterp.contains("uTexPrevFlow"))
         // Sin obturador forzado: el blur de movimiento respeta el ajuste del
         // usuario (OFF = OFF de verdad, sin un 0.24 fijo escondido).

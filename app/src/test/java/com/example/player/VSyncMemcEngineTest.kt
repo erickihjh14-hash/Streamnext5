@@ -150,7 +150,10 @@ class VSyncMemcEngineTest {
         assertTrue(fine.contains("refineTensorFlow"))
         assertTrue(fine.contains("fbErrPx"))
 
-        assertTrue(present.contains("curvedAccel"))
+        // El arco de aceleración (curvedOffset) se eliminó: abombaba la
+        // trayectoria a mitad del intervalo y originaba balanceo/vibración.
+        assertFalse(present.contains("curvedAccel"))
+        assertFalse(present.contains("curvedOffset"))
         assertTrue(present.contains("occMask"))
         assertTrue(present.contains("reconstruct4kPattern"))
         assertTrue(present.contains("cleanSignalGuard"))
@@ -224,6 +227,52 @@ class VSyncMemcEngineTest {
             48,
             VideoEnhancementMath.effectiveHzOnPanel(24f, FrameInterpolationMode.X2_ONE_MID, 90f)
         )
+    }
+
+    @Test
+    fun scheduledPairStart_anchoredToCaptureNotFlowDeliveryLatency() {
+        val period = 41_666_667L // 24p
+        val currCapture = 1_000_000_000L
+        // El flujo tarda 18 ms (una GPU lenta): si el alpha se anclara a la
+        // entrega, el par empezaría en fase 0 con 18 ms de retraso respecto a
+        // su posición temporal real → retroceso del movimiento en cada par.
+        // Anclado a la captura: el inicio es currCapture + period SIEMPRE,
+        // sin importar cuándo llega la entrega.
+        val startLate = VSyncPhasePacer.scheduledPairStartNs(
+            pairCurrCaptureNs = currCapture,
+            sourcePeriodNs = period,
+            previousStartNs = 0L,
+            nowNs = currCapture + 18_000_000L
+        )
+        assertEquals(currCapture + period, startLate)
+        val startEarly = VSyncPhasePacer.scheduledPairStartNs(
+            pairCurrCaptureNs = currCapture,
+            sourcePeriodNs = period,
+            previousStartNs = 0L,
+            nowNs = currCapture + 3_000_000L
+        )
+        assertEquals(startLate, startEarly)
+
+        // Cadencia regular: el siguiente par (capturado un periodo después)
+        // empieza exactamente un periodo después que el anterior.
+        val nextStart = VSyncPhasePacer.scheduledPairStartNs(
+            pairCurrCaptureNs = currCapture + period,
+            sourcePeriodNs = period,
+            previousStartNs = startLate,
+            nowNs = currCapture + period + 9_000_000L
+        )
+        assertEquals(startLate + period, nextStart)
+
+        // Jitter de captura que haría retroceder el inicio (curr capturado
+        // antes de lo que el inicio programado permite): la monotonía fuerza
+        // prev + period, el movimiento nunca va hacia atrás.
+        val clamped = VSyncPhasePacer.scheduledPairStartNs(
+            pairCurrCaptureNs = currCapture - 5_000_000L,
+            sourcePeriodNs = period,
+            previousStartNs = startLate,
+            nowNs = currCapture + period
+        )
+        assertEquals(startLate + period, clamped)
     }
 
     @Test

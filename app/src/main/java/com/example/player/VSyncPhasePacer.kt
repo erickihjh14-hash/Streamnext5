@@ -327,8 +327,46 @@ class VSyncPhasePacer {
             return (bucket.toFloat() / totalSlices.toFloat())
         }
 
+        /**
+         * Inicio programado (reloj de captura) de la interpolación del par cuyo
+         * frame "curr" se capturó en [pairCurrCaptureNs]: curr + 1 periodo.
+         *
+         * El par (prev -> curr) se barre durante el intervalo SIGUIENTE a la
+         * captura de curr, con un retardo de playout de 1 frame fuente. Ese
+         * retardo es el precio estándar del MEMC y lo que hace el movimiento
+         * continuo: el flujo ya está calculado antes de que empiece el barrido.
+         *
+         * Lo crítico: el inicio depende del instante de CAPTURA del frame, no
+         * del momento en que termina el cálculo de flujo. Si el alpha se
+         * ancla a la entrega del flujo, cada par retrocede (latencia variable
+         * de 3-20 ms según la GPU) y la imagen oscila hacia atrás y hacia
+         * adelante en cada frame fuente: la "vibración". Con la ancla en la
+         * captura, la latencia del flujo solo decide si el barrido va
+         * completo o saltan frames intermedios — nunca invierte el movimiento.
+         *
+         * Monotonía: si por jitter de captura el inicio programado no avanza
+         * respecto al par anterior, se fuerza prev + periodo.
+         */
+        fun scheduledPairStartNs(
+            pairCurrCaptureNs: Long,
+            sourcePeriodNs: Long,
+            previousStartNs: Long,
+            nowNs: Long
+        ): Long {
+            val periodNs = sourcePeriodNs.coerceIn(MIN_SOURCE_PERIOD_NS.toLong(), MAX_SOURCE_PERIOD_NS.toLong())
+            val scheduled = if (pairCurrCaptureNs > 0L) pairCurrCaptureNs + periodNs else nowNs
+            return when {
+                scheduled > previousStartNs -> scheduled
+                previousStartNs > 0L -> previousStartNs + periodNs
+                else -> nowNs
+            }
+        }
+
         private fun snapNearCanonicalPeriod(rawPeriodNs: Double, speed: Float): Double {
-            val rawFps = (1_000_000_000.0 / rawPeriodNs) / speed
+            // rawPeriodNs ya llega dividido entre la velocidad de reproducción
+            // (ptsDelta / speed en onSourceFrameArrived), así que dividir otra
+            // vez entre speed arruinaba el snap a fps canónicos con speed != 1.
+            val rawFps = 1_000_000_000.0 / rawPeriodNs
             for (canon in CANONICAL_FPS) {
                 if (abs(rawFps - canon) <= canon * 0.025) {
                     return 1_000_000_000.0 / (canon * speed)

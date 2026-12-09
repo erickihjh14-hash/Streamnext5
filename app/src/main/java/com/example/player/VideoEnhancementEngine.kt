@@ -3028,27 +3028,18 @@ internal class MotionInterpolationShaderProgram(
                 vec2 velocity = decodeCompandedVel(stableEncoded, maxVel);
                 vec2 safeTexel = max(uTexelSize, vec2(0.00001));
 
-                // C1-continuous quadratic arc trajectory from t-2..t-1..t kills mechanical 24fps ticks AND stiff 60fps snaps
-                vec2 curvedAccel = vec2(0.0);
-                if (uHasPrevFlow > 0.5 && uInterpMethod < 0.5) {
-                    vec4 prevFlowS = texture2D(uTexPrevFlow, uv);
-                    if (prevFlowS.a < 0.5) {
-                        vec2 prevVel = decodeCompandedVel(prevFlowS.rg, maxVel);
-                        vec2 rawAccel = velocity - prevVel;
-                        float accelPx = length(rawAccel / safeTexel);
-                        float agree = (1.0 - smoothstep(2.4, 8.5, accelPx)) * prevFlowS.b * flowC.b;
-                        vec2 maxArc = uTexelSize * 4.5;
-                        curvedAccel = clamp(rawAccel * agree, -maxArc, maxArc);
-                    }
-                }
-
+                // SIN arco curvo de aceleración (velocity - prevVelocity):
+                // desplazaba la trayectoria a mitad del intervalo y la
+                // devolvía a cero en los extremos, abombando el movimiento
+                // en cada aceleración/frenado — balanceo que se percibía
+                // como vibración. Interpolación lineal con el flujo entre
+                // los dos frames reales del par.
                 vec4 baseColor;
                 if (effectiveAlpha >= 0.995) {
                     baseColor = currCenter;
                 } else {
-                    float arcCurve = 0.5 * effectiveAlpha * (1.0 - effectiveAlpha);
-                    vec2 rawPrev = uv - (velocity * effectiveAlpha - curvedAccel * arcCurve);
-                    vec2 rawCurr = uv + (velocity * (1.0 - effectiveAlpha) + curvedAccel * arcCurve);
+                    vec2 rawPrev = uv - velocity * effectiveAlpha;
+                    vec2 rawCurr = uv + velocity * (1.0 - effectiveAlpha);
 
                     // RIFE IFBlock-inspired full-resolution intermediate flow micro-refinement
                     if (uInterpMethod < 0.5 || (uInterpMethod > 1.5 && uInterpMethod < 2.5)) {

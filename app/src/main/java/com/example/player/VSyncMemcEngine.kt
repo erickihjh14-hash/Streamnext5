@@ -136,6 +136,13 @@ internal class VSyncMemcRenderer(
     private var slotPrev: GlFboSlot? = null
     private var slotCurr: GlFboSlot? = null
     private var slotQueued: GlFboSlot? = null
+    // Instante de captura (System.nanoTime) del frame en cada slot. Viaja con
+    // la rotación de slots y ancla la fase del par presentado a la cadencia
+    // real de captura, NO al momento en que el flujo termina de calcularse
+    // (esa latencia variable era la que hacía vibrar la imagen).
+    private var slotPrevCaptureNs = 0L
+    private var slotCurrCaptureNs = 0L
+    private var slotQueuedCaptureNs = 0L
     // FBOs de flujo: los escribe SOLO flowThread (rotación), el hilo de render
     // únicamente los muestrea → volatile para visibilidad entre hilos.
 
@@ -163,6 +170,9 @@ internal class VSyncMemcRenderer(
     @Volatile private var presentPrevFineTexId = 0
     @Volatile private var presentCoarseTexId = 0
     @Volatile private var presentUseCoarseAsFlow = false
+    /** Tamaño real del FBO de flujo entregado (para uFlowTexelSize exacto). */
+    @Volatile private var presentFlowWidth = 0
+    @Volatile private var presentFlowHeight = 0
 
     private var allocatedVideoW = 0
     private var allocatedVideoH = 0
@@ -205,17 +215,18 @@ internal class VSyncMemcRenderer(
     @Volatile private var flowComputeEmaMs = 0.0
     @Volatile private var flowJobSeq = 0
     /**
-     * Alpha propio del motor, anclado a la ENTREGA del flujo del par presentado.
-     * El pacer sigue marcando la cadencia de salida, pero su fase se resetea al
-     * rotar slots — y las rotaciones ocurren también desde el hilo de decodificación
-     * —, así que esa fase dejaba de corresponder al par mostrado y la imagen
-     * oscilaba ("se movía de un lado a otro"). Este alpha sí corresponde siempre
-     * al par que se está sintetizando.
+     * Alpha propio del motor, anclado a la CAPTURA del frame curr del par
+     * presentado (+1 periodo de retardo de playout, ver
+     * [VSyncPhasePacer.scheduledPairStartNs]). El pacer sigue marcando la
+     * cadencia de salida, pero su fase se resetea al rotar slots — y las
+     * rotaciones ocurren también desde el hilo de decodificación —, así que
+     * esa fase dejaba de corresponder al par mostrado. Anclar el inicio a la
+     * entrega del flujo tampoco servía: la latencia variable del cálculo
+     * (3-20 ms) retrocedía el movimiento en cada par. Este alpha corresponde
+     * siempre al par que se está sintetizando y a su posición temporal real.
      */
     @Volatile private var presentPairStartNs = 0L
     @Volatile private var presentPairPeriodNs = 0L
-    private var lastDeliveryNs = 0L
-    private var deliveryIntervalEmaNs = 0.0
     private var lastFrameRateReapplyNs = 0L
     private var transientErrorCount = 0
 
@@ -459,6 +470,7 @@ internal class VSyncMemcRenderer(
             if (capturedFrameCount == 0) {
                 val curr = slotCurr ?: return
                 captureOesIntoSlot(curr)
+                slotCurrCaptureNs = nowNs
                 capturedFrameCount = 1
                 hasPair = false
                 hasQueuedSlot = false
@@ -468,7 +480,9 @@ internal class VSyncMemcRenderer(
                 val curr = slotCurr ?: return
                 slotPrev = curr
                 slotCurr = prev
+                slotPrevCaptureNs = slotCurrCaptureNs
                 captureOesIntoSlot(slotCurr!!)
+                slotCurrCaptureNs = nowNs
                 capturedFrameCount++
                 hasPair = true
                 hasQueuedSlot = false
@@ -484,6 +498,7 @@ internal class VSyncMemcRenderer(
                 }
                 val queued = slotQueued ?: return
                 captureOesIntoSlot(queued)
+                slotQueuedCaptureNs = nowNs
                 capturedFrameCount++
                 hasQueuedSlot = true
             }
@@ -602,6 +617,11 @@ internal class VSyncMemcRenderer(
         slotPrev = curr
         slotCurr = queued
         slotQueued = prev
+        // Los instantes de captura rotan junto con sus frames.
+        val prevCapture = slotPrevCaptureNs
+        slotPrevCaptureNs = slotCurrCaptureNs
+        slotCurrCaptureNs = slotQueuedCaptureNs
+        slotQueuedCaptureNs = prevCapture
         hasQueuedSlot = false
         hasPair = true
     }
@@ -631,10 +651,13 @@ internal class VSyncMemcRenderer(
         copySlotToSnapshot(curr, snapCurr)
 
         val seq = ++flowJobSeq
+        // Captura del frame "curr" de ESTE par: el alpha se anclará a ella
+        // (curr + 1 periodo), no al instante en que el flujo esté listo.
+        val pairCurrCaptureNs = slotCurrCaptureNs
 
         if (!flowThreadReady || flowEglContext == EGL14.EGL_NO_CONTEXT) {
             // Sin hilo compartido: calcular en línea y entregar (mismo hilo).
-            runFlowPassesInline(seq, writeIdx)
+            runFlowPassesInline(seq, writeIdx, pairCurrCaptureNs)
             return
         }
 
@@ -642,7 +665,7 @@ internal class VSyncMemcRenderer(
         handler.removeCallbacksAndMessages(null)
         handler.post {
             if (isReleased || seq != flowJobSeq) return@post
-            runFlowPassesOnFlowThread(seq, writeIdx)
+            runFlowPassesOnFlowThread(seq, writeIdx, pairCurrCaptureNs)
         }
     }
 
@@ -697,7 +720,7 @@ internal class VSyncMemcRenderer(
      * Escribe en las entradas [seq % 3] del anillo (nunca cambia referencias) y
      * entrega los IDs resultantes al hilo de render.
      */
-    private fun runFlowPassesOnFlowThread(seq: Int, snapIdx: Int) {
+    private fun runFlowPassesOnFlowThread(seq: Int, snapIdx: Int, pairCurrCaptureNs: Long) {
         val flowStartNs = System.nanoTime()
         val prev = snapPrevRing[snapIdx] ?: return
         val curr = snapCurrRing[snapIdx] ?: return
@@ -734,13 +757,13 @@ internal class VSyncMemcRenderer(
         // la cadencia. La EMA se actualiza en el hilo de render (un solo escritor).
         val runFinePass = flowComputeEmaMs <= 5.0
         if (!runFinePass) {
-            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return
         }
 
         // Pass C: Fine 2-Stage Sub-Pixel Structure Tensor + Occlusion Verification
         val fProg = fineFlowProgram ?: run {
-            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return
         }
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fine.fboId)
@@ -753,11 +776,11 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform2f(fProg.uniform("uCoarseTexelSize"), 1.0f / coarse.width, 1.0f / coarse.height)
         drawQuad(fProg.posHandle)
 
-        deliverFlowResultToRender(seq, snapIdx, false, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+        deliverFlowResultToRender(seq, snapIdx, false, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
     }
 
     /** Igual que [runFlowPassesOnFlowThread] pero en el hilo de render (sin contexto compartido). */
-    private fun runFlowPassesInline(seq: Int, snapIdx: Int) {
+    private fun runFlowPassesInline(seq: Int, snapIdx: Int, pairCurrCaptureNs: Long) {
         val flowStartNs = System.nanoTime()
         val prev = snapPrevRing[snapIdx] ?: return
         val curr = snapCurrRing[snapIdx] ?: return
@@ -783,11 +806,11 @@ internal class VSyncMemcRenderer(
 
         val runFinePass = flowComputeEmaMs <= 5.0
         if (!runFinePass) {
-            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return
         }
         val fProg = fineFlowProgram ?: run {
-            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+            deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return
         }
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fine.fboId)
@@ -799,7 +822,7 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform2f(fProg.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
         GLES20.glUniform2f(fProg.uniform("uCoarseTexelSize"), 1.0f / coarse.width, 1.0f / coarse.height)
         drawQuad(fProg.posHandle)
-        deliverFlowResultToRender(seq, snapIdx, false, (System.nanoTime() - flowStartNs) / 1_000_000.0)
+        deliverFlowResultToRender(seq, snapIdx, false, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
     }
 
     /**
@@ -823,33 +846,45 @@ internal class VSyncMemcRenderer(
         return (elapsed / periodNs).toFloat().coerceIn(0.0f, 1.0f)
     }
 
-    private fun deliverFlowResultToRender(seq: Int, snapIdx: Int, coarseOnly: Boolean, elapsedMs: Double) {
+    private fun deliverFlowResultToRender(
+        seq: Int,
+        snapIdx: Int,
+        coarseOnly: Boolean,
+        elapsedMs: Double,
+        pairCurrCaptureNs: Long
+    ) {
         val fine = flowFineRing[seq % 3] ?: return
         val coarse = flowCoarseRing[seq % 3] ?: return
         val prevFine = flowFineRing[(seq + 2) % 3]
         val fineTexId = fine.texId
         val coarseTexId = coarse.texId
         val prevFineTexId = prevFine?.texId ?: dummyFlowTexId
+        val flowWidth = if (coarseOnly) coarse.width else fine.width
+        val flowHeight = if (coarseOnly) coarse.height else fine.height
         val render = renderHandler
         render.post {
             if (isReleased) return@post
             flowComputeEmaMs = if (flowComputeEmaMs <= 0.0) elapsedMs else flowComputeEmaMs * 0.85 + elapsedMs * 0.15
             if (seq <= presentPairSeq) return@post
             val nowNs = System.nanoTime()
-            // Anclar el alpha del par a esta entrega: el nuevo par arranca en
-            // fase 0 (= su frame previo = frame actual del par anterior), así que
-            // el cambio de par es CONTINUO, sin saltos ni oscilación.
-            if (lastDeliveryNs > 0L) {
-                val gap = nowNs - lastDeliveryNs
-                deliveryIntervalEmaNs = if (deliveryIntervalEmaNs <= 0.0) {
-                    gap.toDouble()
-                } else {
-                    deliveryIntervalEmaNs * 0.75 + gap * 0.25
-                }
-            }
-            lastDeliveryNs = nowNs
-            presentPairStartNs = nowNs
-            presentPairPeriodNs = deliveryIntervalEmaNs.toLong()
+            // Ancla de fase en la CAPTURA del frame curr del par (+1 periodo
+            // de retardo de playout), calculada por el pacer. Antes el inicio
+            // se fijaba en el instante de ESTA entrega: cada par retrocedía
+            // la latencia variable del flujo (3-20 ms) y el movimiento
+            // oscilaba hacia atrás en cada frame fuente. Ahora, si el flujo
+            // llega tarde, el alpha salta a su posición temporal correcta
+            // (hacia adelante, nunca hacia atrás) y la cadencia media no se
+            // altera. El periodo sale del pacer (EMA con snap a fps
+            // canónicos), no del intervalo entre entregas, que incluye el
+            // jitter del cálculo de flujo.
+            val periodNs = pacer.currentSourcePeriodNs().toLong()
+            presentPairStartNs = VSyncPhasePacer.scheduledPairStartNs(
+                pairCurrCaptureNs = pairCurrCaptureNs,
+                sourcePeriodNs = periodNs,
+                previousStartNs = presentPairStartNs,
+                nowNs = nowNs
+            )
+            presentPairPeriodNs = periodNs.coerceIn(8_000_000L, 125_000_000L)
             presentIdx = snapIdx
             presentPairSeq = seq
             hasPresentablePair = true
@@ -857,21 +892,33 @@ internal class VSyncMemcRenderer(
             presentPrevFineTexId = prevFineTexId
             presentCoarseTexId = coarseTexId
             presentUseCoarseAsFlow = coarseOnly
+            presentFlowWidth = flowWidth
+            presentFlowHeight = flowHeight
         }
     }
 
     private fun renderPresentPass(snap: LiveVideoEnhancementSnapshot, alpha: Float) {
         val prog = presentProgram ?: return
-        val curr = slotCurr ?: return
-        // Muestrear SIEMPRE el par cuyo flujo ya fue entregado: si el flujo del
-        // par más nuevo aún no está listo, seguimos presentando el anterior (su
-        // flujo sí coincide) en lugar de sintetizar con flujo desalineado, que
-        // era exactamente la vibración que se veía en movimiento.
+        val liveCurr = slotCurr ?: return
+        // Muestrear SIEMPRE el par completo cuyo flujo ya fue entregado: si el
+        // flujo del par más nuevo aún no está listo, seguimos presentando el
+        // anterior (su flujo sí coincide) en lugar de sintetizar con flujo
+        // desalineado.
+        //
+        // BUG CORREGIDO: antes `curr` era slotCurr, un slot VIVO que rota en
+        // cada frame decodificado, mientras `prev` era snapPrev del par
+        // entregado. El shader deformaba entre tres instantes distintos
+        // (snapPrev viejo + flujo viejo + slotCurr nuevo) con un flujo
+        // calculado para otros dos frames: en movimiento, los objetos se
+        // desplazaban de más o de menos según el par y oscilaban frame a
+        // frame — la vibración. Ahora ambos extremos salen del mismo par
+        // congelado (snapPrev -> snapCurr) que generó el flujo.
         val idx = presentIdx
         val snapPrev = snapPrevRing[idx]
         val snapCurr = snapCurrRing[idx]
         val useAlignedPair = hasPresentablePair && snapPrev != null && snapCurr != null
-        val prev = if (useAlignedPair) snapPrev else curr
+        val prev = if (useAlignedPair) snapPrev!! else liveCurr
+        val curr = if (useAlignedPair) snapCurr!! else liveCurr
         val fineTexId = if (useAlignedPair) presentFineTexId else 0
         val prevFineTexId = if (useAlignedPair) presentPrevFineTexId else 0
         val coarseFlowTexId = if (useAlignedPair) presentCoarseTexId else 0
@@ -906,8 +953,11 @@ internal class VSyncMemcRenderer(
         bindTexture2D(3, if (prevFineTexId != 0) prevFineTexId else dummyFlowTexId, prog.uniform("uTexPrevFlow"))
 
         GLES20.glUniform2f(prog.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
-        val flowW = (if (coarseAsFlow) 480 else 800).coerceAtLeast(1)
-        val flowH = (if (coarseAsFlow) 270 else 450).coerceAtLeast(1)
+        // Tamaño REAL del FBO de flujo entregado (antes se asumía 480x270 /
+        // 800x450 fijos: en fuentes <720p los taps vecinos del suavizado de
+        // flujo caían a offsets equivocados).
+        val flowW = presentFlowWidth.takeIf { it > 0 } ?: (if (coarseAsFlow) 480 else 800)
+        val flowH = presentFlowHeight.takeIf { it > 0 } ?: (if (coarseAsFlow) 270 else 450)
         GLES20.glUniform2f(prog.uniform("uFlowTexelSize"), 1.0f / flowW, 1.0f / flowH)
         GLES20.glUniform2f(prog.uniform("uInputSize"), curr.width.toFloat(), curr.height.toFloat())
         GLES20.glUniform1f(prog.uniform("uHasPair"), if (useAlignedPair) 1.0f else 0.0f)
@@ -1019,7 +1069,7 @@ internal class VSyncMemcRenderer(
             snapCurrRing[i]?.release()
             snapCurrRing[i] = null
         }
-        hasPresentablePair = false; presentPairStartNs = 0L; presentPairPeriodNs = 0L; lastDeliveryNs = 0L; deliveryIntervalEmaNs = 0.0
+        hasPresentablePair = false; presentPairStartNs = 0L; presentPairPeriodNs = 0L; presentFlowWidth = 0; presentFlowHeight = 0
         presentPairSeq = -1
         presentUseCoarseAsFlow = false
 
@@ -1028,6 +1078,9 @@ internal class VSyncMemcRenderer(
         capturedFrameCount = 0
         hasPair = false
         hasQueuedSlot = false
+        slotPrevCaptureNs = 0L
+        slotCurrCaptureNs = 0L
+        slotQueuedCaptureNs = 0L
         pacer.reset()
         pacer.setDeclaredSourceFps(declaredSourceFps, LiveVideoEnhancementManager.currentSnapshot().playbackSpeed)
 
@@ -1060,7 +1113,7 @@ internal class VSyncMemcRenderer(
         }
         presentIdx = 0
         presentPairSeq = -1
-        hasPresentablePair = false; presentPairStartNs = 0L; presentPairPeriodNs = 0L; lastDeliveryNs = 0L; deliveryIntervalEmaNs = 0.0
+        hasPresentablePair = false; presentPairStartNs = 0L; presentPairPeriodNs = 0L; presentFlowWidth = 0; presentFlowHeight = 0
         presentUseCoarseAsFlow = false
     }
 
