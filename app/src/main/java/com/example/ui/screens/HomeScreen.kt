@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -277,16 +278,19 @@ fun HomeScreen(
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
+                            // Fuentes (fuera de la barra inferior estilo
+                            // Netflix): un solo botón junto al buscador. El
+                            // navegador interno vive en Buscar/Fuentes.
                             IconButton(
-                                onClick = onOpenInternalBrowser,
+                                onClick = onSeeAllSources,
                                 modifier = Modifier
                                     .size(52.dp)
                                     .tvFocusRing(shape = MaterialTheme.shapes.medium)
-                                    .testTag("home_open_browser_button")
+                                    .testTag("home_sources_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Public,
-                                    contentDescription = "Buscador web interno",
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Fuentes",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -345,7 +349,7 @@ fun HomeScreen(
                 }
             }
 
-            if (typeFilter == CatalogTypeFilter.ALL && selectedProviderId == null) {
+            if (typeFilter == CatalogTypeFilter.ALL && selectedProviderId == null && hostedMedia.isNotEmpty()) {
                 item {
                     PersonalServerHomeShelf(
                         hostedMedia = hostedMedia,
@@ -423,54 +427,6 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // StreamFlix Provider Switcher Rail (lazy-composed so offscreen sources cost 0 layout work)
-                if (allAvailableSections.isNotEmpty()) {
-                    item(key = "home_provider_rail") {
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            item(key = "provider_all") {
-                                FilterChip(
-                                    selected = selectedProviderId == null,
-                                    onClick = { onSelectProviderId(null) },
-                                    label = { Text("Todas las fuentes") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Color.White,
-                                        selectedLabelColor = Color(0xFF050508)
-                                    ),
-                                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp))
-                                )
-                            }
-                            items(
-                                items = allAvailableSections,
-                                key = { sec -> "provider_chip_${sec.sourceId}" }
-                            ) { sec ->
-                                val isSelected = selectedProviderId == sec.sourceId
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        onSelectProviderId(if (isSelected) null else sec.sourceId)
-                                    },
-                                    label = {
-                                        Text(
-                                            text = sec.sourceName,
-                                            maxLines = 1
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = parseHexColor(sec.accentHex),
-                                        selectedLabelColor = Color.White
-                                    ),
-                                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp))
-                                )
-                            }
-                        }
-                    }
-                }
-
                 // Type Filter Row (Movies / Series / Live)
                 if (sections.isNotEmpty()) {
                     item(key = "home_type_filters") {
@@ -483,16 +439,10 @@ fun HomeScreen(
                         ) {
                             CatalogTypeFilter.entries.forEach { tf ->
                                 if (tf != CatalogTypeFilter.LIVE || liveList.isNotEmpty()) {
-                                    val count = when (tf) {
-                                        CatalogTypeFilter.ALL -> allItems.size
-                                        CatalogTypeFilter.MOVIES -> moviesList.size
-                                        CatalogTypeFilter.SERIES -> seriesList.size
-                                        CatalogTypeFilter.LIVE -> liveList.size
-                                    }
                                     FilterChip(
                                         selected = typeFilter == tf,
                                         onClick = { onTypeFilterChange(tf) },
-                                        label = { Text("${tf.label} ($count)") },
+                                        label = { Text(tf.label) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                                             selectedLabelColor = Color.White
@@ -512,7 +462,10 @@ fun HomeScreen(
             if (typeFilter == CatalogTypeFilter.ALL) {
                 item {
                     HeroSwiperCarousel(
-                        featuredItems = featuredItems,
+                        // Billboard único estilo Netflix: un solo título en
+                        // grande, sin carrusel rotando (menos movimiento
+                        // constante = menos saturación y menos consumo).
+                        featuredItems = featuredItems.take(1),
                         onPlayOrOpen = onPlayMediaDirectly,
                         onQuickBookmark = onQuickBookmarkMedia,
                         onAddSourceClick = onAddSourceClick,
@@ -771,42 +724,7 @@ fun HomeScreen(
                             }
                         }
 
-                        if (nonEmptySections.isNotEmpty()) {
-                            items(
-                                items = nonEmptySections,
-                                key = { sec -> "sec_${sec.sourceId}" },
-                                contentType = { "catalog_row" }
-                            ) { section ->
-                                val accent = remember(section.accentHex) { parseHexColor(section.accentHex, Color(0xFF9D34FF)) }
-                                val sortedSectionItems = remember(section.items, sortOption) {
-                                    section.items.sortedByOption(sortOption)
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    SectionHeader(
-                                        title = section.sourceName,
-                                        actionLabel = "Fuentes",
-                                        onActionClick = onSeeAllSources
-                                    )
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 20.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            items = sortedSectionItems,
-                                            key = { idx, item -> "secitem_${section.sourceId}_${item.id}_${item.detailUrl}" },
-                                            contentType = { _, _ -> "poster_card" }
-                                        ) { _, item ->
-                                            MediaPosterCard(
-                                                item = item,
-                                                accentColor = accent,
-                                                onClick = { onOpenMediaDetail(item) },
-                                                onQuickPlay = { onPlayMediaDirectly(item) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        } else if (allItems.isEmpty()) {
+                        if (allItems.isEmpty()) {
                             item {
                                 MinimalEmptyState(
                                     icon = Icons.Rounded.Movie,
@@ -1103,6 +1021,9 @@ private fun HeroSlideCard(
                         }
                     }
 
+                    // Solo en estado vacío: con contenido, el + duplicaba el
+                    // botón de agregar sitio de la fila superior.
+                    if (featured == null) {
                     OutlinedButton(
                         onClick = onAddSourceClick,
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
@@ -1125,6 +1046,7 @@ private fun HeroSlideCard(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Agregar sitio")
                         }
+                    }
                     }
                 }
             }

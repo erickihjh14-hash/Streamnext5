@@ -637,6 +637,7 @@ object VideoEnhancementPreferences {
     private const val KEY_CINEMA_DEFAULTS_RESTORED_V2 = "cinema_pure_defaults_v2_restored"
     private const val KEY_FLUID_LIGHT_DEFAULTS_V3 = "fluid_light_defaults_v3_restored"
     private const val KEY_AUTO_FSR_CLEAN_V4 = "auto_fsr_clean_defaults_v4_restored"
+    private const val KEY_NEUTRAL_DEFAULTS_V6 = "neutral_postfx_defaults_v6_restored"
     private const val LEGACY_KEY_USE_NON_GL_COMPAT = "use_non_gl_compat"
 
     fun load(
@@ -795,7 +796,7 @@ object VideoEnhancementPreferences {
 
         val savedDlss4kUpscale = prefs.getBoolean(KEY_DLSS_4K_UPSCALE, false)
 
-        return VideoEnhancementConfig(
+        val assembledConfig = VideoEnhancementConfig(
             frameInterpolation = if (needsV5InterpMigration) fallback.frameInterpolation
             else savedInterp ?: fallback.frameInterpolation,
             bloomMode = savedBloom ?: fallback.bloomMode,
@@ -814,14 +815,38 @@ object VideoEnhancementPreferences {
             autoQualityCalibration = effectiveAutoCalibration,
             interpolationMethod = savedInterpMethod,
             dlss4kUpscale = savedDlss4kUpscale
-        ).also { loaded ->
-            if (needsV4AutoActivation) {
-                save(context, loaded)
-            } else {
-                ColorToneManager.updateLiveColorConfig(loaded.hdrColorConfig)
-                LiveVideoEnhancementManager.syncFromConfig(loaded)
-            }
+        )
+
+        // V6 (una vez, rediseño simple v1.1.0): las instalaciones existentes
+        // conservaban guardados los post-efectos antiguos por defecto (HDR
+        // dinámico, deblock, deband, dlss/bloom en flagship) y la imagen se
+        // veía rara aunque el usuario no hubiera pedido nada. Se neutralizan
+        // SOLO los post-efectos visuales; se respeta interpolación, aspecto,
+        // audio, resolución y velocidad guardados.
+        val needsV6Neutralization = !prefs.getBoolean(KEY_NEUTRAL_DEFAULTS_V6, false)
+        if (needsV6Neutralization) {
+            prefs.edit().putBoolean(KEY_NEUTRAL_DEFAULTS_V6, true).apply()
         }
+        val loaded = if (needsV6Neutralization) {
+            assembledConfig.copy(
+                bloomMode = BloomMode.OFF,
+                hdrMode = HdrMode.OFF,
+                motionBlurMode = MotionBlurMode.OFF,
+                dlssMode = DlssMode.OFF,
+                deblockMode = DeblockMode.OFF,
+                debandMode = DebandMode.OFF,
+                dlss4kUpscale = false
+            )
+        } else {
+            assembledConfig
+        }
+        if (needsV4AutoActivation || needsV6Neutralization) {
+            save(context, loaded)
+        } else {
+            ColorToneManager.updateLiveColorConfig(loaded.hdrColorConfig)
+            LiveVideoEnhancementManager.syncFromConfig(loaded)
+        }
+        return loaded
     }
 
     fun setResolutionPreference(context: Context, preference: VideoResolutionPreference) {
@@ -894,7 +919,6 @@ object VideoEnhancementMath {
         // teléfonos quedaba en 24 fps sin saberlo. AHORA: todo panel ≥60 Hz con
         // GPU no-legacy interpola por defecto a su cadencia real (120/90/60);
         // el motor degrada solo (pase grueso) si la GPU no da.
-        val hasGpuHeadroom = compatTier == CompatTier.FLAGSHIP && !isLowEnd && maxDisplayRefreshHz >= 85f
         val canInterpolate = compatTier != CompatTier.LEGACY_TV_OR_LOW_END && !isLowEnd
         val defaultInterp = when {
             !canInterpolate -> FrameInterpolationMode.OFF
@@ -903,12 +927,17 @@ object VideoEnhancementMath {
             maxDisplayRefreshHz >= 50f -> FrameInterpolationMode.HZ_60
             else -> FrameInterpolationMode.OFF
         }
-        val defaultBloom = if (hasGpuHeadroom) BloomMode.SOFT else BloomMode.OFF
-        val defaultDlss = if (hasGpuHeadroom) DlssMode.BALANCED else DlssMode.OFF
-        // Motion blur APAGADO por defecto: era la causa principal del barrido
-        // borroso durante paneos. Quien lo quiera, lo activa en ajustes.
+        // v1.1.0 REDISEÑO SIMPLE: todos los post-efectos APAGADOS por defecto.
+        // Antes HDR Dinámico + Deblock SOFT + Deband STANDARD + FSR Edge venían
+        // activos siempre y el usuario los sufría como "la imagen se ve rara":
+        // el tonemap lavaba el color, deblock/deband hervían detalle y el
+        // sharpen FSR+dLss duplicaba realce. La imagen tal cual viene del
+        // stream + interpolación MEMC es lo disfrutable; los efectos quedan
+        // disponibles solo si alguna vez se re-exponen en ajustes avanzados.
+        val defaultBloom = BloomMode.OFF
+        val defaultDlss = DlssMode.OFF
         val defaultMotionBlur = MotionBlurMode.OFF
-        val defaultHdr = HdrMode.DYNAMIC
+        val defaultHdr = HdrMode.OFF
         val defaultAtmos = DolbyAtmosMode.MOVIE
 
         return VideoEnhancementConfig(
@@ -920,9 +949,9 @@ object VideoEnhancementMath {
             dolbyAtmosMode = defaultAtmos,
             aspectMode = VideoAspectMode.FIT,
             playbackSpeed = 1.0f,
-            upscaleTech = UpscaleTechMode.FSR_EDGE,
-            deblockMode = DeblockMode.SOFT,
-            debandMode = DebandMode.STANDARD,
+            upscaleTech = UpscaleTechMode.CAS_CLASSIC,
+            deblockMode = DeblockMode.OFF,
+            debandMode = DebandMode.OFF,
             autoQualityCalibration = true
         )
     }

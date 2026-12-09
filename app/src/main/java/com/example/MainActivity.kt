@@ -377,7 +377,10 @@ private fun CineHubMainShell(
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             windowInsets = WindowInsets.navigationBars
                         ) {
-                            AppDestination.entries.forEach { dest ->
+                            // Barra estilo Netflix: 4 destinos. Fuentes sale de
+                            // la barra (sigue accesible desde Inicio, Buscar y
+                            // los estados vacíos vía onSeeAllSources).
+                            AppDestination.entries.filter { it != AppDestination.SOURCES }.forEach { dest ->
                                 val selected = currentDestination == dest
                                 NavigationBarItem(
                                     selected = selected,
@@ -419,7 +422,10 @@ private fun CineHubMainShell(
                                 .statusBarsPadding()
                                 .padding(vertical = if (isTv) 16.dp else 0.dp)
                         ) {
-                            AppDestination.entries.forEach { dest ->
+                            // Barra estilo Netflix: 4 destinos. Fuentes sale de
+                            // la barra (sigue accesible desde Inicio, Buscar y
+                            // los estados vacíos vía onSeeAllSources).
+                            AppDestination.entries.filter { it != AppDestination.SOURCES }.forEach { dest ->
                                 val selected = currentDestination == dest
                                 NavigationRailItem(
                                     selected = selected,

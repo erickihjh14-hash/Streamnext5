@@ -81,6 +81,8 @@ class NativePlayerScreenTest {
 
         // Open Frame Interpolation + Bloom Settings overlay
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("video_settings_overlay").assertIsDisplayed()
         composeTestRule.onNodeWithTag("video_compat_non_gl_switch").assertDoesNotExist()
@@ -208,6 +210,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         listOf(
@@ -330,6 +334,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         listOf(
@@ -409,6 +415,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         // Non-GL compat switch and TV Sin OpenGL preset are completely removed
@@ -488,6 +496,8 @@ class NativePlayerScreenTest {
 
         // Open settings panel
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         // 1080p Full HD is automatically selected without user manual configuration
@@ -542,6 +552,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("resolution_pref_native")
@@ -950,6 +962,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("hdr_color_manager_card").performScrollTo().assertIsDisplayed()
@@ -1030,6 +1044,8 @@ class NativePlayerScreenTest {
 
         // Open settings panel and verify 1-tap content profiles, Before/After compare & live sliders
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("compare_before_after_button").performScrollTo().assertIsDisplayed()
@@ -1352,6 +1368,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         // Without user tapping anything: Auto calibration is ON and Anime 720p picks Deband Oscuro + Deblock Suave
@@ -1563,6 +1581,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         // Tap "1 Mid (2x)" -> outputs 48 FPS from 24p source and surfaces lookahead latency badge
@@ -1653,6 +1673,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         // Explicitly disable DLSS mode first, then toggle DLSS 4K UHD chip ON
@@ -1725,6 +1747,8 @@ class NativePlayerScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("native_player_settings_button").performClick()
+        composeTestRule.onNodeWithTag("video_advanced_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("fps_mode_hz_120")

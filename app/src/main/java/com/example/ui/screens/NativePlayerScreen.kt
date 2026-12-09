@@ -74,6 +74,8 @@ import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
@@ -6147,7 +6149,7 @@ private fun VideoEnhancementSettingsOverlay(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "HDR, Dolby Atmos y Video IA",
+                        text = "Imagen y fluidez",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -6347,6 +6349,133 @@ private fun VideoEnhancementSettingsOverlay(
                 }
             }
 
+            // ============ SIMPLE (rediseño v1.1.0): 3 presets que sí hacen algo ============
+            // Automático = defaults recomendados del equipo (post-efectos en
+            // neutro). Fluido = interpolación a la cadencia del panel, sin
+            // ningún post-efecto. Original = sin interpolación ni efectos:
+            // la imagen tal cual viene del stream. Todo lo demás (HDR, DLSS,
+            // bloom, blur, deblock...) quedó bajo "Ajustes avanzados",
+            // cerrado por defecto: era la saturación que cansaba la vista.
+            var advancedExpanded by remember { mutableStateOf(false) }
+            val panelRefreshHz = vsyncTelemetry.displayRefreshHz.toFloat().takeIf { it > 0f } ?: 60f
+            val fluidMode = when {
+                panelRefreshHz >= 115f -> FrameInterpolationMode.HZ_120
+                panelRefreshHz >= 85f -> FrameInterpolationMode.HZ_90
+                else -> FrameInterpolationMode.HZ_60
+            }
+            val postFxAllOff = config.bloomMode == BloomMode.OFF &&
+                config.hdrMode == HdrMode.OFF &&
+                config.motionBlurMode == MotionBlurMode.OFF &&
+                config.dlssMode == DlssMode.OFF &&
+                config.deblockMode == DeblockMode.OFF &&
+                config.debandMode == DebandMode.OFF
+            val isOriginalPreset = config.frameInterpolation == FrameInterpolationMode.OFF && postFxAllOff
+            val isFluidPreset = config.frameInterpolation != FrameInterpolationMode.OFF && postFxAllOff
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Modo de imagen",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = !isOriginalPreset && !isFluidPreset,
+                        onClick = {
+                            val recommended = VideoEnhancementMath.recommendedDefaultConfig(
+                                maxDisplayRefreshHz = panelRefreshHz,
+                                isLowEnd = isLightweightGpuTier
+                            )
+                            onConfigChange(
+                                recommended.copy(
+                                    aspectMode = config.aspectMode,
+                                    dolbyAtmosMode = config.dolbyAtmosMode,
+                                    resolutionPreference = config.resolutionPreference,
+                                    playbackSpeed = config.playbackSpeed,
+                                    hdrColorConfig = config.hdrColorConfig,
+                                    interpolationMethod = config.interpolationMethod,
+                                    liveTuning = config.liveTuning
+                                )
+                            )
+                        },
+                        label = { Text("Automático") },
+                        modifier = Modifier.testTag("simple_preset_auto")
+                    )
+                    FilterChip(
+                        selected = isFluidPreset,
+                        onClick = {
+                            onConfigChange(
+                                config.copy(
+                                    frameInterpolation = fluidMode,
+                                    bloomMode = BloomMode.OFF,
+                                    hdrMode = HdrMode.OFF,
+                                    motionBlurMode = MotionBlurMode.OFF,
+                                    dlssMode = DlssMode.OFF,
+                                    deblockMode = DeblockMode.OFF,
+                                    debandMode = DebandMode.OFF,
+                                    dlss4kUpscale = false,
+                                    liveTuning = config.liveTuning.copy(interpolationStrength = 1.0f)
+                                )
+                            )
+                        },
+                        label = { Text("Fluido ${fluidMode.targetHz} Hz") },
+                        modifier = Modifier.testTag("simple_preset_fluid")
+                    )
+                    FilterChip(
+                        selected = isOriginalPreset,
+                        onClick = {
+                            onConfigChange(
+                                config.copy(
+                                    frameInterpolation = FrameInterpolationMode.OFF,
+                                    bloomMode = BloomMode.OFF,
+                                    hdrMode = HdrMode.OFF,
+                                    motionBlurMode = MotionBlurMode.OFF,
+                                    dlssMode = DlssMode.OFF,
+                                    deblockMode = DeblockMode.OFF,
+                                    debandMode = DebandMode.OFF,
+                                    dlss4kUpscale = false
+                                )
+                            )
+                        },
+                        label = { Text("Original") },
+                        modifier = Modifier.testTag("simple_preset_original")
+                    )
+                }
+                Text(
+                    text = "Automático equilibra tu equipo, Fluido solo interpola frames y Original muestra el video tal cual viene.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.68f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Ajustes avanzados",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+                IconButton(
+                    onClick = { advancedExpanded = !advancedExpanded },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .tvFocusRing(shape = CircleShape)
+                        .testTag("video_advanced_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (advancedExpanded) "Ocultar ajustes avanzados" else "Mostrar ajustes avanzados",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            if (advancedExpanded) {
             // 1-tap Content Visual Profiles (instant GPU fusion)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -7223,6 +7352,8 @@ private fun VideoEnhancementSettingsOverlay(
                     sliderTag = "blur_live_strength_slider"
                 )
             }
+
+            } // fin Ajustes avanzados
 
             // Section: Network Data Mode & Savings
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

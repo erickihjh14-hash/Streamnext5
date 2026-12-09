@@ -1163,24 +1163,12 @@ fun MediaPosterCard(
             .testTag("media_poster_${item.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            val posterBackdropMod = if (reducedGraphics) {
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                accentColor.copy(alpha = 0.25f),
-                                MaterialTheme.colorScheme.surfaceVariant
-                            )
-                        )
-                    )
-            }
+            // Fondo plano siempre (antes: gradiente con el color de la fuente
+            // por tarjeta = saturación visual y un shader nuevo por póster).
+            val posterBackdropMod = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
             Box(modifier = posterBackdropMod) {
                 if (item.posterUrl.isNotBlank()) {
                     AsyncImage(
@@ -1219,56 +1207,6 @@ fun MediaPosterCard(
                     )
                 }
 
-                if (item.mediaType != MediaType.MOVIE) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(5.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = item.mediaType.displayLabel.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                val qualityBadgeText = verification?.let { v ->
-                    v.qualityTier.shortBadge.ifBlank {
-                        v.qualityLabel.substringBefore(" ·").trim().take(8)
-                    }
-                }.orEmpty().ifBlank { item.qualityHint }
-
-                if (qualityBadgeText.isNotBlank()) {
-                    val qualityBadgeColor = when (verification?.qualityTier) {
-                        QualityTier.UHD_4K -> Color(0xFFD97706)
-                        QualityTier.FHD_1080P -> Color(0xFF059669)
-                        QualityTier.HD_720P, QualityTier.WEB_HD -> Color(0xFF0284C7)
-                        QualityTier.CAM_LOW -> Color(0xFFEA580C)
-                        QualityTier.SD_480P -> Color(0xFF6B7280)
-                        else -> Color(0xFF0284C7)
-                    }
-                    Surface(
-                        color = qualityBadgeColor.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(5.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .testTag("poster_quality_badge_${item.id}")
-                    ) {
-                        Text(
-                            text = qualityBadgeText.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
 
                 if (item.year.isNotBlank()) {
                     Text(

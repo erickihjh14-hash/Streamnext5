@@ -104,11 +104,12 @@ class VideoEnhancementEngineTest {
             compatTier = CompatTier.FLAGSHIP
         )
         assertEquals(FrameInterpolationMode.HZ_120, flagshipHighHzCfg.frameInterpolation)
-        assertEquals(BloomMode.SOFT, flagshipHighHzCfg.bloomMode)
-        // Motion blur apagado por defecto (causaba barrido borroso en paneos)
+        // v1.1.0: post-efectos neutros por defecto en TODOS los equipos (el
+        // usuario los percibía como imagen rara); solo interpola.
+        assertEquals(BloomMode.OFF, flagshipHighHzCfg.bloomMode)
         assertEquals(MotionBlurMode.OFF, flagshipHighHzCfg.motionBlurMode)
-        assertEquals(DlssMode.BALANCED, flagshipHighHzCfg.dlssMode)
-        assertEquals(HdrMode.DYNAMIC, flagshipHighHzCfg.hdrMode)
+        assertEquals(DlssMode.OFF, flagshipHighHzCfg.dlssMode)
+        assertEquals(HdrMode.OFF, flagshipHighHzCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, flagshipHighHzCfg.dolbyAtmosMode)
 
         val mainstreamHighHzCfg = VideoEnhancementMath.recommendedDefaultConfig(
@@ -122,7 +123,7 @@ class VideoEnhancementEngineTest {
         assertEquals(BloomMode.OFF, mainstreamHighHzCfg.bloomMode)
         assertEquals(MotionBlurMode.OFF, mainstreamHighHzCfg.motionBlurMode)
         assertEquals(DlssMode.OFF, mainstreamHighHzCfg.dlssMode)
-        assertEquals(HdrMode.DYNAMIC, mainstreamHighHzCfg.hdrMode)
+        assertEquals(HdrMode.OFF, mainstreamHighHzCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, mainstreamHighHzCfg.dolbyAtmosMode)
 
         val standardCfg = VideoEnhancementMath.recommendedDefaultConfig(maxDisplayRefreshHz = 60f, isLowEnd = false)
@@ -130,7 +131,7 @@ class VideoEnhancementEngineTest {
         assertEquals(BloomMode.OFF, standardCfg.bloomMode)
         assertEquals(MotionBlurMode.OFF, standardCfg.motionBlurMode)
         assertEquals(DlssMode.OFF, standardCfg.dlssMode)
-        assertEquals(HdrMode.DYNAMIC, standardCfg.hdrMode)
+        assertEquals(HdrMode.OFF, standardCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, standardCfg.dolbyAtmosMode)
 
         // Gama baja: sin interpolación ni efectos pesados por defecto
@@ -139,7 +140,7 @@ class VideoEnhancementEngineTest {
         assertEquals(BloomMode.OFF, lowEndCfg.bloomMode)
         assertEquals(MotionBlurMode.OFF, lowEndCfg.motionBlurMode)
         assertEquals(DlssMode.OFF, lowEndCfg.dlssMode)
-        assertEquals(HdrMode.DYNAMIC, lowEndCfg.hdrMode)
+        assertEquals(HdrMode.OFF, lowEndCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, lowEndCfg.dolbyAtmosMode)
 
         // Preset de gama baja de 1 toque: Motion Blur Cinematográfico sin Bloom ni carga de interpolación pesada
@@ -299,19 +300,18 @@ class VideoEnhancementEngineTest {
             compatTier = CompatTier.FLAGSHIP
         )
         assertEquals(FrameInterpolationMode.HZ_120, flagshipCfg.frameInterpolation)
-        assertEquals(HdrMode.DYNAMIC, flagshipCfg.hdrMode)
-        assertEquals(BloomMode.SOFT, flagshipCfg.bloomMode)
-        assertEquals(DlssMode.BALANCED, flagshipCfg.dlssMode)
-        // Motion blur apagado por defecto (evita barrido borroso en movimiento)
+        // v1.1.0: pipeline limpio por defecto — solo interpolación, cero
+        // post-efectos (HDR/Bloom/DLSS quedaban lavando y endureciendo la
+        // imagen sin que el usuario los pidiera).
+        assertEquals(HdrMode.OFF, flagshipCfg.hdrMode)
+        assertEquals(BloomMode.OFF, flagshipCfg.bloomMode)
+        assertEquals(DlssMode.OFF, flagshipCfg.dlssMode)
         assertEquals(MotionBlurMode.OFF, flagshipCfg.motionBlurMode)
         assertEquals(DolbyAtmosMode.MOVIE, flagshipCfg.dolbyAtmosMode)
         assertTrue(flagshipCfg.hasActiveGlEffects)
         val flagshipEffects = VideoEnhancementMath.buildVideoEffects(flagshipCfg)
-        assertEquals(4, flagshipEffects.size)
+        assertEquals(1, flagshipEffects.size)
         assertTrue(flagshipEffects[0] is FrameInterpolationGlEffect)
-        assertTrue(flagshipEffects[1] is HdrGlEffect)
-        assertTrue(flagshipEffects[2] is BloomGlEffect)
-        assertTrue(flagshipEffects.last() is DlssGlEffect)
 
         val standardCfg = VideoEnhancementMath.recommendedDefaultConfig(
             maxDisplayRefreshHz = 60f,
@@ -319,23 +319,27 @@ class VideoEnhancementEngineTest {
         )
         // Panel de 60 Hz: interpola a 60, sin blur ni DLSS por defecto
         assertEquals(FrameInterpolationMode.HZ_60, standardCfg.frameInterpolation)
-        assertEquals(HdrMode.DYNAMIC, standardCfg.hdrMode)
+        assertEquals(HdrMode.OFF, standardCfg.hdrMode)
         assertEquals(BloomMode.OFF, standardCfg.bloomMode)
         assertEquals(DlssMode.OFF, standardCfg.dlssMode)
         assertEquals(MotionBlurMode.OFF, standardCfg.motionBlurMode)
         assertTrue(standardCfg.hasActiveGlEffects)
         val standardEffects = VideoEnhancementMath.buildVideoEffects(standardCfg)
-        assertEquals(2, standardEffects.size)
+        assertEquals(1, standardEffects.size)
         assertTrue(standardEffects[0] is FrameInterpolationGlEffect)
-        assertTrue(standardEffects.last() is HdrGlEffect)
     }
 
     @Test
     fun glEffectHealthState_degradesOnlyFailingEffectAndKeepsRemainingPipelineActive() {
-        val config = VideoEnhancementMath.recommendedDefaultConfig(
-            maxDisplayRefreshHz = 120f,
-            isLowEnd = false,
-            compatTier = CompatTier.FLAGSHIP
+        // Config explícita con los 4 efectos activos (los defaults v1.1.0 ya
+        // no los traen encendidos; aquí se prueba la lógica de degradación).
+        val config = VideoEnhancementConfig(
+            frameInterpolation = FrameInterpolationMode.HZ_120,
+            bloomMode = BloomMode.SOFT,
+            motionBlurMode = MotionBlurMode.OFF,
+            dlssMode = DlssMode.BALANCED,
+            hdrMode = HdrMode.DYNAMIC,
+            dolbyAtmosMode = DolbyAtmosMode.MOVIE
         )
 
         // 1st failure: ONLY FrameInterpolation drops to LIGHTWEIGHT, pipeline stays intact
@@ -774,17 +778,19 @@ class VideoEnhancementEngineTest {
             isLowEnd = false,
             compatTier = CompatTier.FLAGSHIP
         )
-        assertEquals(UpscaleTechMode.FSR_EDGE, flagshipCfg.upscaleTech)
-        assertEquals(DeblockMode.SOFT, flagshipCfg.deblockMode)
-        assertEquals(DebandMode.STANDARD, flagshipCfg.debandMode)
+        // v1.1.0: defaults neutros (sin FSR/Deblock/Deband activos) — la
+        // imagen se veía rara con ellos siempre encendidos.
+        assertEquals(UpscaleTechMode.CAS_CLASSIC, flagshipCfg.upscaleTech)
+        assertEquals(DeblockMode.OFF, flagshipCfg.deblockMode)
+        assertEquals(DebandMode.OFF, flagshipCfg.debandMode)
 
         val lowEndCfg = VideoEnhancementMath.recommendedDefaultConfig(
             maxDisplayRefreshHz = 60f,
             isLowEnd = true
         )
-        assertEquals(UpscaleTechMode.FSR_EDGE, lowEndCfg.upscaleTech)
-        assertEquals(DeblockMode.SOFT, lowEndCfg.deblockMode)
-        assertEquals(DebandMode.STANDARD, lowEndCfg.debandMode)
+        assertEquals(UpscaleTechMode.CAS_CLASSIC, lowEndCfg.upscaleTech)
+        assertEquals(DeblockMode.OFF, lowEndCfg.deblockMode)
+        assertEquals(DebandMode.OFF, lowEndCfg.debandMode)
 
         val cinemaMax = VideoEnhancementMath.cinemaMaxPreset()
         assertEquals(UpscaleTechMode.FSR_ULTRA, cinemaMax.upscaleTech)
