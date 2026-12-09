@@ -132,7 +132,8 @@ class VSyncMemcEngineTest {
     @Test
     fun vsyncMemcShadersAndLiveSnapshot_verifyGlsl100ZeroExpAndFullMemcPipeline() {
         val shaders = VSyncMemcShaders.allShadersForVerification()
-        assertEquals(7, shaders.size)
+        // 9: suite MEMC + los 2 shaders de copia del hilo de flujo
+        assertEquals(9, shaders.size)
         shaders.forEachIndexed { idx, src ->
             assertTrue("Shader $idx must start with #version 100", src.startsWith("#version 100"))
             assertFalse("Shader $idx must not use slow exp()", src.contains("exp("))

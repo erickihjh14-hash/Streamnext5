@@ -563,7 +563,7 @@ internal object VSyncMemcShaders {
             // la síntesis (pixelado/borroso en movimiento) → se atenúa a cero.
             float speedNowPx = length(activeVel / safeTexel);
             float calmFactor = 1.0 - smoothstep(3.0, 7.0, speedNowPx);
-            bool needSpatial = (uDlssSharpness > 0.01 || uDlss4kScale > 1.5 || uDeblockStrength > 0.01 || uDebandStrength > 0.01 || uBloomIntensity > 0.01);
+            bool needSpatial = (calmFactor > 0.05) && (uDlssSharpness > 0.01 || uDlss4kScale > 1.5 || uDeblockStrength > 0.01 || uDebandStrength > 0.01);
             if (needSpatial) {
                 vec3 cN = texture2D(uTexCurr, clamp(uv + vec2(0.0, -safeTexel.y), vec2(0.0), vec2(1.0))).rgb;
                 vec3 cS = texture2D(uTexCurr, clamp(uv + vec2(0.0,  safeTexel.y), vec2(0.0), vec2(1.0))).rgb;
@@ -630,8 +630,12 @@ internal object VSyncMemcShaders {
                     vec3 margin = vec3(0.085 * min(uDlssSharpness, 1.40) * mix(0.68, 1.0, cleanSignalGuard));
                     rgb = clamp(rgb + (rgb - avg4) * sharpAmt, lo - margin, hi + margin);
                 }
+            }
 
-                // Bloom real de dos anillos sobre la imagen YA interpolada:
+                // Bloom real de dos anillos sobre la imagen YA interpolada. Vive
+                // FUERA del gate de movimiento: si el usuario pide bloom, se ve
+                // también en movimiento (el bloque espacial sí se salta en
+                // paneos rápidos para no gastar ~13 taps en taps inútiles).
                 // ANTES se promediaban 4 muestras del frame actual sin deformar
                 // y se enmascaraba el promedio (los tonos medios lavaban todo y
                 // el halo quedaba fijo mientras el objeto se movía: "vacío").
@@ -654,7 +658,6 @@ internal object VSyncMemcShaders {
                     vec3 filmicGlow = rawGlow / (vec3(1.0) + rawGlow * 0.38);
                     rgb = clamp(rgb + filmicGlow * (vec3(1.0) - rgb * 0.35), 0.0, 1.0);
                 }
-            }
 
             // HDR Dynamic Contrast, Saturation, Brightness & Highlight Protection
             if (uHdrContrast > 0.005 || abs(uHdrSaturation - 1.0) > 0.01 || abs(uHdrBrightness) > 0.005) {
@@ -680,6 +683,27 @@ internal object VSyncMemcShaders {
         }
     """.trimIndent()
 
+    /** Copia 2D -> 2D usada para congelar el par (prev/curr) del hilo de flujo. */
+    val TEXTURE_COPY_VERTEX_SHADER: String = """
+        #version 100
+        attribute vec4 aFramePosition;
+        varying vec2 vTexSamplingCoord;
+        void main() {
+            gl_Position = aFramePosition;
+            vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+        }
+    """.trimIndent()
+
+    val TEXTURE_COPY_FRAGMENT_SHADER: String = """
+        #version 100
+        precision mediump float;
+        uniform sampler2D uTexSrc;
+        varying vec2 vTexSamplingCoord;
+        void main() {
+            gl_FragColor = texture2D(uTexSrc, vTexSamplingCoord);
+        }
+    """.trimIndent()
+
     fun allShadersForVerification(): List<String> = listOf(
         OES_CAPTURE_VERTEX_SHADER,
         OES_CAPTURE_FRAGMENT_SHADER,
@@ -687,6 +711,8 @@ internal object VSyncMemcShaders {
         PRESENT_VERTEX_SHADER,
         MEMC_COARSE_BLOCK_MATCH_FRAGMENT_SHADER,
         MEMC_FINE_REFINE_FRAGMENT_SHADER,
-        MEMC_VSYNC_PRESENT_FRAGMENT_SHADER
+        MEMC_VSYNC_PRESENT_FRAGMENT_SHADER,
+        TEXTURE_COPY_VERTEX_SHADER,
+        TEXTURE_COPY_FRAGMENT_SHADER
     )
 }

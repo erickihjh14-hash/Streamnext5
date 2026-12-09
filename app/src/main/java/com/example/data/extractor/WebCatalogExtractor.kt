@@ -1543,6 +1543,10 @@ class WebCatalogExtractor(
         return bestDetail ?: throw (firstError ?: IllegalStateException("No se pudo cargar ${item.detailUrl}"))
     }
 
+    /**
+     * Número de página que representa un enlace de paginación.
+     * Prioriza data-page, luego el texto visible (p. ej. "134"), luego /page/N/ en la URL.
+     */
     private suspend fun extractPagedEpisodesAcrossPages(
         doc: Document,
         pageUrl: String,
@@ -1551,20 +1555,45 @@ class WebCatalogExtractor(
         val allEpisodes = mutableListOf<ExtractedEpisode>()
         allEpisodes.addAll(extractEpisodesFromDocument(doc, pageUrl, seriesTitle))
 
-        val paginationLinks = doc.select(".pagination a, .nav-links a, a.page-numbers, [href*=/page/]")
-            .mapNotNull { it.absUrl("href").takeIf { u -> u.startsWith("http") && u != pageUrl } }
-            .distinct()
-            .take(5)
+        // El widget de paginación muestra solo una ventana (1..5 … 134): el total
+        // REAL está en el número más alto de los enlaces. Antes se hacía .take(5)
+        // y solo se recorrían 5 páginas de 134 → episodios faltantes.
+        val pageLinks = doc.select(".pagination a, .nav-links a, a.page-numbers, [href*=/page/]")
+            .mapNotNull { el ->
+                val abs = el.absUrl("href").takeIf { it.startsWith("http") && it != pageUrl }
+                    ?: return@mapNotNull null
+                abs to parsePaginationPageNumber(abs, el)
+            }
+            .distinctBy { it.first }
 
-        if (paginationLinks.isNotEmpty()) {
+        val detectedMaxPage = pageLinks.mapNotNull { it.second }.maxOrNull() ?: 0
+        val lastPageUrl = pageLinks.lastOrNull { it.second == detectedMaxPage }?.first
+
+        val pagesToFetch = buildList {
+            if (detectedMaxPage > 1 && lastPageUrl != null) {
+                for (p in 2..detectedMaxPage) {
+                    val url = replacePageNumberInUrl(lastPageUrl, p)
+                    if (url != pageUrl && !contains(url)) add(url)
+                }
+            } else {
+                addAll(pageLinks.map { it.first })
+            }
+        }
+            .distinct()
+            .take(MAX_PAGINATION_PAGES)
+
+        if (pagesToFetch.isNotEmpty()) {
+            val gate = Semaphore(PAGINATION_FETCH_CONCURRENCY)
             val pagedResults = coroutineScope {
-                paginationLinks.map { pUrl ->
+                pagesToFetch.map { pUrl ->
                     async {
-                        runCatching {
-                            val pHtml = fetcher.fetchHttp(pUrl, useDesktopMode = true, referer = pageUrl)
-                            val pDoc = Jsoup.parse(pHtml, pUrl)
-                            extractEpisodesFromDocument(pDoc, pUrl, seriesTitle)
-                        }.getOrDefault(emptyList())
+                        gate.withPermit {
+                            runCatching {
+                                val pHtml = fetcher.fetchHttp(pUrl, useDesktopMode = true, referer = pageUrl)
+                                val pDoc = Jsoup.parse(pHtml, pUrl)
+                                extractEpisodesFromDocument(pDoc, pUrl, seriesTitle)
+                            }.getOrDefault(emptyList())
+                        }
                     }
                 }.awaitAll()
             }
@@ -2281,25 +2310,50 @@ class WebCatalogExtractor(
         val slug = runCatching { URI(pageUrl).path.orEmpty().trim('/').substringBeforeLast('/').ifBlank {
             URI(pageUrl).path.orEmpty().trim('/')
         } }.getOrDefault("").substringAfterLast('/')
-        val pageCountHint = doc.select("a.numbers[href*=#pag], .anime__pagination a").size.coerceIn(1, 4)
+        // ANTES: .size.coerceIn(1, 4) — contaba los enlaces VISIBLES del widget
+        // (≈5) y cortaba en 4 páginas aunque el sitio tuviera 134. Ahora se lee
+        // el número más alto de la paginación (texto/data-page) como total real.
+        val detectedMaxPage = doc.select("a.numbers[href*=#pag], .anime__pagination a")
+            .mapNotNull { el ->
+                parsePaginationPageNumber("", el)
+                    ?: el.attr("data-page").trim().toIntOrNull()
+                    ?: el.text().trim().toIntOrNull()
+            }
+            .maxOrNull()
+            ?.coerceAtLeast(1)
+            ?: 1
+        val pageCountHint = detectedMaxPage.coerceIn(1, MAX_JK_ANIME_PAGES)
         val pages = (1..pageCountHint).toList()
         val collected = mutableListOf<ExtractedEpisode>()
         val seenUrls = hashSetOf<String>()
         val bindingTokens = extractSeriesBindingTokens(pageUrl, seriesTitle)
 
-        for (p in pages) {
-            val ajaxUrl = "$origin/ajax/pagination_episodes/$animeId/$p"
-            val body = runCatching {
-                fetcher.fetchWithHeaders(
-                    ajaxUrl,
-                    mapOf(
-                        "Referer" to pageUrl,
-                        "X-Requested-With" to "XMLHttpRequest",
-                        "User-Agent" to DefaultWebPageFetcher.DESKTOP_UA
-                    )
-                )
-            }.getOrNull().orEmpty().trim()
-            if (body.isBlank()) break
+        // Descargas en paralelo acotado (antes secuencial: listar 134 páginas así era
+        // inviable); parseo en orden de página, ya en el hilo actual.
+        val gate = Semaphore(JK_ANIME_FETCH_CONCURRENCY)
+        val bodiesByPage = coroutineScope {
+            pages.map { p ->
+                async {
+                    gate.withPermit {
+                        val ajaxUrl = "$origin/ajax/pagination_episodes/$animeId/$p"
+                        val body = runCatching {
+                            fetcher.fetchWithHeaders(
+                                ajaxUrl,
+                                mapOf(
+                                    "Referer" to pageUrl,
+                                    "X-Requested-With" to "XMLHttpRequest",
+                                    "User-Agent" to DefaultWebPageFetcher.DESKTOP_UA
+                                )
+                            )
+                        }.getOrNull().orEmpty().trim()
+                        p to body
+                    }
+                }
+            }.awaitAll()
+        }.sortedBy { it.first }
+
+        for ((p, body) in bodiesByPage) {
+            if (body.isBlank()) continue
             if (body.startsWith("[")) {
                 runCatching {
                     val arr = JSONArray(body)
@@ -4229,6 +4283,41 @@ class WebCatalogExtractor(
     companion object {
         private const val DETAIL_CACHE_TTL_MS = 15L * 60L * 1000L
         private const val SEARCH_CACHE_TTL_MS = 4L * 60L * 1000L
+
+        // Paginación real: un widget muestra una ventana (1..5 … 134), así que el
+        // total se lee del enlace con el número más alto, no de .take(5).
+        private const val MAX_PAGINATION_PAGES = 150
+        private const val PAGINATION_FETCH_CONCURRENCY = 6
+        private const val MAX_JK_ANIME_PAGES = 80
+        private const val JK_ANIME_FETCH_CONCURRENCY = 4
+        private val PAGE_NUMBER_REGEX = Regex("""/page/(\d+)""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Número de página que representa un enlace de paginación.
+         * Prioriza data-page, luego el texto visible (p. ej. "134"), luego /page/N/ en la URL.
+         */
+        internal fun parsePaginationPageNumber(absUrl: String, el: Element): Int? {
+            listOf(
+                el.attr("data-page"),
+                el.attr("data-pag"),
+                el.text(),
+                absUrl
+            ).forEach { candidate ->
+                if (candidate.isBlank()) return@forEach
+                val fromUrl = PAGE_NUMBER_REGEX.find(candidate)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (fromUrl != null && fromUrl > 0) return fromUrl
+                val fromText = candidate.trim().toIntOrNull()
+                if (fromText != null && fromText > 0) return fromText
+            }
+            return null
+        }
+
+        /** Sustituye el número de página dentro de una URL /page/N/ (o la deja igual). */
+        internal fun replacePageNumberInUrl(url: String, page: Int): String {
+            val match = PAGE_NUMBER_REGEX.find(url) ?: return url
+            val replacement = "/page/$page"
+            return url.replaceRange(match.range, replacement)
+        }
         private val STRICT_YEAR_REGEX = Regex("\\b((?:19|20)\\d{2})\\b")
         private val STRICT_PAREN_YEAR_REGEX = Regex("\\s*[(\\[](?:19|20)\\d{2}[)\\]]")
         private val STRICT_TRAILING_YEAR_REGEX = Regex("\\s+(?:19|20)\\d{2}$")
