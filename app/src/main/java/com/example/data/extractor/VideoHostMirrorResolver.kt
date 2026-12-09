@@ -124,7 +124,8 @@ object VideoHostMirrorResolver {
         "sibnet", "fembed", "netu", "waaw", "hqq", "mega.nz", "supervideo",
         "dropload", "streamlare", "streamhub", "vembed", "dailymotion", "dai.ly",
         "tokyvideo", "jkplayer", "cserver", "megacloud", "rabbitstream", "vidcloud",
-        "vidplay", "streamruby", "vidmoly", "pelisplushd", "player.", "embed."
+        "vidplay", "streamruby", "vidmoly", "pelisplushd", "player.", "embed.",
+        "vimeo.com", "youtube.com", "youtube-nocookie.com", "youtu.be", "drive.google.com"
     )
 
     fun buildMirrorUrls(embedUrl: String, maxMirrors: Int = 3): List<String> {

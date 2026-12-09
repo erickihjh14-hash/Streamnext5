@@ -50,6 +50,11 @@ class VideoStreamExtractor(
 
         collectStaticMediaFromPage(doc, html, pageUrl, rawStreams, seen)
 
+        // Vías profundas sin extensión literal: Vimeo playerConfig, Drive, Telegram, YouTube y metas.
+        DeepMediaContentExtractor.extractDeepStreams(html, pageUrl).forEach { s ->
+            if (seen.add(s.url)) rawStreams.add(s)
+        }
+
         extractUnpackedJsPayloads(html).forEach { payload ->
             extractMediaUrlsFromText(payload, pageUrl, "Stream Decodificado", rawStreams, seen)
         }
@@ -3066,6 +3071,31 @@ class VideoStreamExtractor(
                 }
             }
         }
+
+        // 21. Extracción profunda (Vimeo / Google Drive / Telegram / YouTube / metas sociales)
+        // Si la página actual ya es la del player (Vimeo) o una preview (Drive), se parsea
+        // tal cual; si es la URL pública, se descarga UNA página más (player/preview) y se parsea.
+        var deepHtml = rawHtml
+        val vimeoId = DeepMediaContentExtractor.extractVimeoId(pageUrl)
+        val driveId = DeepMediaContentExtractor.extractDriveFileId(pageUrl)
+        if (vimeoId != null && !pageUrl.contains("player.vimeo.com")) {
+            deepHtml = runCatching {
+                fetcher.fetchWithHeaders(
+                    "https://player.vimeo.com/video/$vimeoId",
+                    mapOf("Referer" to pageUrl, "User-Agent" to DefaultWebPageFetcher.DESKTOP_UA)
+                )
+            }.getOrDefault("").ifBlank { rawHtml }
+        } else if (driveId != null && !pageUrl.contains("/uc?")) {
+            deepHtml = runCatching {
+                fetcher.fetchWithHeaders(
+                    "https://drive.google.com/file/d/$driveId/view",
+                    mapOf("User-Agent" to DefaultWebPageFetcher.DESKTOP_UA)
+                )
+            }.getOrDefault("").ifBlank { rawHtml }
+        }
+        DeepMediaContentExtractor.extractDeepStreams(deepHtml, pageUrl, labelPrefix).forEach { s ->
+            if (seen.add(s.url)) out.add(s)
+        }
     }
 
     private suspend fun extractVoe(
@@ -4201,6 +4231,9 @@ class VideoStreamExtractor(
                 combined.contains("uqload") || combined.contains("vidoza") || combined.contains("loadx") -> 60
                 combined.contains("embed69") || combined.contains("xupalace") -> 76
                 combined.contains("dailymotion") || combined.contains("tokyvideo") -> 72
+                combined.contains("vimeo") || combined.contains("drive.google") ||
+                    combined.contains("usercontent.google") || combined.contains("telegram") -> 74
+                combined.contains("youtube") -> 45
                 combined.contains("vk.com") || combined.contains("vkvideo") || combined.contains("sendvid") ||
                     combined.contains("yourupload") || combined.contains("mp4upload") || combined.contains("sibnet") -> 56
                 else -> 20
@@ -4331,7 +4364,16 @@ class VideoStreamExtractor(
                 lower.contains("mime=video") ||
                 lower.contains("get_video") ||
                 lower.contains("stream.php") ||
-                (lower.contains("/stream/") && (lower.contains("token=") || lower.contains("expires=") || lower.contains("/hls")))
+                (lower.contains("/stream/") && (lower.contains("token=") || lower.contains("expires=") || lower.contains("/hls"))) ||
+                // Manifiestos sin extensión servidos por CDN/player moderno (firmados):
+                // /playlist?..., /master?..., ?format=m3u8|hls|mpd|dash, /manifest/...
+                (lower.contains("format=m3u8") || lower.contains("format=hls") ||
+                    lower.contains("format=mpd") || lower.contains("format=dash") ||
+                    lower.contains("type=m3u8") || lower.contains("type=application/x-mpegurl")) ||
+                ((path.endsWith("/playlist") || path.endsWith("/master") || path.endsWith("/manifest") ||
+                    path.contains("/playlist/") || path.contains("/manifest/")) &&
+                    (lower.contains("token=") || lower.contains("expires=") || lower.contains("sig=") ||
+                        lower.contains("auth=") || lower.contains("hdnts=")))
         }
 
         /**
@@ -4357,6 +4399,7 @@ class VideoStreamExtractor(
             }
             val cdnMarkers = listOf(
                 "token=", "expire", "sig=", "md5=", "hash=", "key=", "mime=video", "playback",
+                "format=m3u8", "format=hls", "format=mpd", "/playlist", "/manifest", "/master.",
                 "/cdn", "/vod", "/video", "/stream", "/file", "/media", "/download",
                 "archive.org/download", "pixeldrain.com/api/file", "usercontent.google.com", "dropbox.com"
             )
@@ -4403,7 +4446,13 @@ class VideoStreamExtractor(
                     labelLower.startsWith("hls") ||
                     labelLower.contains("gxplayer") -> "application/x-mpegURL"
                 lower.contains("/dash/") ||
-                    labelLower.startsWith("dash") -> "application/dash+xml"
+                    labelLower.contains("dash") ||
+                    lower.contains("format=mpd") || lower.contains("format=dash") -> "application/dash+xml"
+                lower.contains("format=m3u8") || lower.contains("format=hls") ||
+                    lower.contains("type=m3u8") ||
+                    pathOnly.endsWith("/playlist") || pathOnly.endsWith("/master") -> "application/x-mpegURL"
+                labelLower.contains("hls") ||
+                    labelLower.contains("m3u8") -> "application/x-mpegURL"
                 lower.contains("videoplayback") ||
                     lower.contains("get_video") ||
                     lower.contains("mime=video") -> "video/mp4"
