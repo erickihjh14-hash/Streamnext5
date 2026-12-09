@@ -244,9 +244,9 @@ object AppNetworkOptimizer {
                 capibaraPresetProbeLimit = 4,
                 searchVerificationLimit = 6,
                 aiVerificationConcurrency = 3,
-                maxStreamBitrateBps = if (mode == NetworkDataMode.DATA_SAVER) 1_400_000 else 5_500_000,
+                maxStreamBitrateBps = if (mode == NetworkDataMode.DATA_SAVER) 3_500_000 else 5_500_000,
                 recommendedVideoResolution = VideoResolutionPreference.HD_720P,
-                loadBufferScale = if (mode == NetworkDataMode.DATA_SAVER) 0.55f else 0.78f
+                loadBufferScale = if (mode == NetworkDataMode.DATA_SAVER) 0.85f else 0.78f
             )
         } else {
             val isTurbo = mode == NetworkDataMode.TURBO

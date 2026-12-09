@@ -400,7 +400,7 @@ internal object VSyncMemcShaders {
             vec3 w = texture2D(tex, clamp(uv + vec2(-tSize.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
             vec3 e = texture2D(tex, clamp(uv + vec2( tSize.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
             vec3 avg = 0.25 * (n + s + w + e);
-            vec3 sharp = c + (c - avg) * 0.18;
+            vec3 sharp = c + (c - avg) * 0.08;
             vec3 lo = min(c, min(min(n, s), min(w, e)));
             vec3 hi = max(c, max(max(n, s), max(w, e)));
             return clamp(sharp, lo - vec3(0.015), hi + vec3(0.015));
@@ -514,10 +514,13 @@ internal object VSyncMemcShaders {
                     warpP = uvP;
                     warpC = uvC;
 
-                    vec3 colP = (uInterpMethod < 0.5 && effAlpha > 0.04 && effAlpha < 0.96)
+                    // sampleCrisp solo con flujo confiable: con confianza baja
+                    // amplificaba los bloques de compresión (pixelado en movimiento).
+                    bool useCrisp = uInterpMethod < 0.5 && effAlpha > 0.04 && effAlpha < 0.96 && activeConf > 0.7;
+                    vec3 colP = useCrisp
                         ? sampleCrisp(uTexPrev, uvP, safeTexel)
                         : texture2D(uTexPrev, uvP).rgb;
-                    vec3 colC = (uInterpMethod < 0.5 && effAlpha > 0.04 && effAlpha < 0.96)
+                    vec3 colC = useCrisp
                         ? sampleCrisp(uTexCurr, uvC, safeTexel)
                         : texture2D(uTexCurr, uvC).rgb;
 
@@ -550,12 +553,17 @@ internal object VSyncMemcShaders {
                     vec3 b3 = texture2D(uTexCurr, clamp(warpC + blurVec * 0.5, vec2(0.0), vec2(1.0))).rgb;
                     vec3 b4 = texture2D(uTexPrev, clamp(warpP - blurVec * 0.5, vec2(0.0), vec2(1.0))).rgb;
                     vec3 blurred = rgb * 0.36 + (b3 + b4) * 0.20 + (b1 + b2) * 0.12;
-                    rgb = mix(rgb, blurred, clamp(uFusedBlurIntensity * 0.62, 0.0, 0.78) * motionGate);
+                    rgb = mix(rgb, blurred, clamp(uFusedBlurIntensity * 0.45, 0.0, 0.50) * motionGate);
                 }
             }
 
             // Fused Visual Post-Processing: Deblock + DLSS 4K Pattern Reconstruction + FSR Edge
-            bool needSpatial = (uDlssSharpness > 0.01 || uDlss4kScale > 1.05 || uDeblockStrength > 0.01 || uDebandStrength > 0.01 || uBloomIntensity > 0.01);
+            // calmFactor: durante paneos rápidos (>3px/frame) la nitidez/deblock
+            // con deltas del frame sin deformar estampaba detalle estático sobre
+            // la síntesis (pixelado/borroso en movimiento) → se atenúa a cero.
+            float speedNowPx = length(activeVel / safeTexel);
+            float calmFactor = 1.0 - smoothstep(3.0, 7.0, speedNowPx);
+            bool needSpatial = (uDlssSharpness > 0.01 || uDlss4kScale > 1.5 || uDeblockStrength > 0.01 || uDebandStrength > 0.01 || uBloomIntensity > 0.01);
             if (needSpatial) {
                 vec3 cN = texture2D(uTexCurr, clamp(uv + vec2(0.0, -safeTexel.y), vec2(0.0), vec2(1.0))).rgb;
                 vec3 cS = texture2D(uTexCurr, clamp(uv + vec2(0.0,  safeTexel.y), vec2(0.0), vec2(1.0))).rgb;
@@ -580,7 +588,7 @@ internal object VSyncMemcShaders {
                 float span = max(max(lC, max(lN, lS)), max(lW, lE)) - min(min(lC, min(lN, lS)), min(lW, lE));
                 float cleanSignalGuard = smoothstep(0.016, 0.095, span);
 
-                float autoDeblock = (uDlss4kScale > 1.05) ? max(uDeblockStrength, (1.0 - cleanSignalGuard) * 0.40) : uDeblockStrength;
+                float autoDeblock = ((uDlss4kScale > 1.5) ? max(uDeblockStrength, (1.0 - cleanSignalGuard) * 0.40) : uDeblockStrength) * calmFactor;
                 if (autoDeblock > 0.01) {
                     float flatMask = 1.0 - smoothstep(0.020, 0.13, span);
                     vec3 avg4 = 0.25 * (pN + pS + pW + pE);
@@ -594,10 +602,10 @@ internal object VSyncMemcShaders {
                 if (uDebandStrength > 0.01 && lC < 0.44) {
                     float bandFlat = (1.0 - smoothstep(0.005, 0.032, span)) * (1.0 - smoothstep(0.06, 0.44, lC));
                     vec3 avg4 = 0.25 * (pN + pS + pW + pE);
-                    rgb = mix(rgb, avg4, clamp(uDebandStrength * 0.42, 0.0, 0.50) * bandFlat);
+                    rgb = mix(rgb, avg4, clamp(uDebandStrength * 0.42, 0.0, 0.50) * bandFlat * calmFactor);
                 }
 
-                if (uDlss4kScale > 1.05) {
+                if (uDlss4kScale > 1.5) {
                     vec2 centerIdx = floor(uv * max(uInputSize, vec2(1.0)));
                     vec2 subOffset = (uv * max(uInputSize, vec2(1.0))) - (centerIdx + 0.5);
                     float tx = subOffset.x;
@@ -611,12 +619,12 @@ internal object VSyncMemcShaders {
                     // Mezclar 55/45 con la imagen interpolada: la reconstrucción
                     // cuadrática pura desde un píxel anclado era la que creaba
                     // el aspecto pixelado al activar todo junto.
-                    rgb = mix(rgb, clamp(reconstruct4kPattern, lo - safeOver, hi + safeOver), 0.55);
+                    rgb = mix(rgb, clamp(reconstruct4kPattern, lo - safeOver, hi + safeOver), 0.25 * calmFactor);
                 }
 
                 if (uDlssSharpness > 0.01) {
                     vec3 avg4 = 0.25 * (pN + pS + pW + pE);
-                    float sharpAmt = clamp(uDlssSharpness * (uUpscaleTech > 1.5 ? 0.56 : 0.44), 0.0, 0.92) * mix(0.65, 1.0, cleanSignalGuard);
+                    float sharpAmt = clamp(uDlssSharpness * (uUpscaleTech > 1.5 ? 0.56 : 0.44), 0.0, 0.92) * mix(0.65, 1.0, cleanSignalGuard) * calmFactor;
                     vec3 lo = min(rgb, min(min(pN, pS), min(pW, pE)));
                     vec3 hi = max(rgb, max(max(pN, pS), max(pW, pE)));
                     vec3 margin = vec3(0.085 * min(uDlssSharpness, 1.40) * mix(0.68, 1.0, cleanSignalGuard));

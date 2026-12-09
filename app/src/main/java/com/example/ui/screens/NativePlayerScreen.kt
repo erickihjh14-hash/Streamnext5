@@ -573,7 +573,9 @@ fun NativePlayerScreen(
             if (enhancementConfig.resolutionPreference != suggested) {
                 enhancementConfig = enhancementConfig.copy(resolutionPreference = suggested)
             }
-            VideoEnhancementPreferences.setResolutionPreference(context, suggested)
+            // Sin persistir: la sugerencia del servidor aplica solo a ESTE stream.
+            // Antes quedaba guardada y bajaba la calidad de todo lo demás
+            // (fuente principal de "se ve pixelado" en sesiones siguientes).
         }
     }
     var glHealthState by remember(episodeSessionKey) {
@@ -600,7 +602,17 @@ fun NativePlayerScreen(
     var activeSubtitleCues by remember(activeStreamKey) { mutableStateOf<List<Cue>>(emptyList()) }
     var userDisabledSubtitles by remember(episodeSessionKey) { mutableStateOf(false) }
     var vsyncMemcFailed by remember(episodeSessionKey) { mutableStateOf(false) }
+    var memcFailureRetries by remember(episodeSessionKey) { mutableIntStateOf(0) }
     val useVSyncMemc = enhancementConfig.frameInterpolation != FrameInterpolationMode.OFF && !vsyncMemcFailed
+    // Reintento automático tras un fallo del motor: recrea la superficie MEMC
+    // (antes un solo error apagaba la interpolación para todo el episodio).
+    LaunchedEffect(vsyncMemcFailed) {
+        if (vsyncMemcFailed && memcFailureRetries < 2) {
+            memcFailureRetries++
+            kotlinx.coroutines.delay(1_500L)
+            vsyncMemcFailed = false
+        }
+    }
     val vsyncTelemetry by VSyncMemcTelemetryBus.state.collectAsStateWithLifecycle()
 
     DisposableEffect(useVSyncMemc) {
@@ -1975,16 +1987,21 @@ fun NativePlayerScreen(
                         mode = enhancementConfig.frameInterpolation,
                         baseBufferMs = adaptiveBuffer.bufferForPlaybackMs
                     )
+                    // Buffer de arranque rápido y predecible: nada de multiplicar
+                    // por 2/4 el buffer de reproducción (eso retrasaba el primer
+                    // frame y causaba rebuffers). Valores cortos y estables.
                     val loadControl = DefaultLoadControl.Builder()
                         .setBufferDurationsMs(
-                            maxOf(adaptiveBuffer.minBufferMs, effectivePlaybackBufferMs * 2),
-                            maxOf(adaptiveBuffer.maxBufferMs, effectivePlaybackBufferMs * 4),
-                            effectivePlaybackBufferMs,
-                            maxOf(adaptiveBuffer.bufferForPlaybackAfterRebufferMs, effectivePlaybackBufferMs)
+                            3_000,
+                            if (perfProfile.isLowEnd) 10_000 else 15_000,
+                            effectivePlaybackBufferMs.coerceIn(600, 1_000),
+                            2_000
                         )
-                        .setBackBuffer(15_000, true)
-                        .setTargetBufferBytes(adaptiveBuffer.targetBufferBytes)
-                        .setPrioritizeTimeOverSizeThresholds(!adaptiveBuffer.underMemoryPressure)
+                        .setBackBuffer(5_000, true)
+                        .setTargetBufferBytes(
+                            if (perfProfile.isLowEnd) 8 * 1024 * 1024 else 16 * 1024 * 1024
+                        )
+                        .setPrioritizeTimeOverSizeThresholds(true)
                         .build()
 
                     val trackConstraints = VideoEnhancementMath.computeTrackSelectionConstraints(
@@ -2021,12 +2038,12 @@ fun NativePlayerScreen(
                         .setHandleAudioBecomingNoisy(true)
                         .setSeekBackIncrementMs(10_000L)
                         .setSeekForwardIncrementMs(10_000L)
+                        // OFF siempre: el cambio de modo del panel lo manda el
+                        // motor MEMC (preferredDisplayModeId + setFrameRate); si
+                        // ExoPlayer también intenta cambiar el frame rate, los dos
+                        // se pelean y hay stalls/pantallazos al reproducir.
                         .setVideoChangeFrameRateStrategy(
-                            if (enhancementConfig.frameInterpolation != FrameInterpolationMode.OFF) {
-                                C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
-                            } else {
-                                C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
-                            }
+                            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                         )
                         .build()
                         .apply {
@@ -2390,7 +2407,9 @@ fun NativePlayerScreen(
                             }
 
                             // 2. Hard terminal failures or exhausted recovery budget -> skip to next server (respects isServerPinned)
-                            val maxRetriesBeforeSkip = 8
+                            // Presupuesto corto: un servidor muerto se abandona tras
+                            // ~3 reconstrucciones, no 8 (cada una costaba segundos).
+                            val maxRetriesBeforeSkip = 3
                             if (isTerminalDeadServer || recoveryAttemptsForUrl >= maxRetriesBeforeSkip) {
                                 advanceToNextServer(
                                     failedUrl = activeDirectUrl,
@@ -2401,10 +2420,16 @@ fun NativePlayerScreen(
                             }
 
                             // 3. Try alternate container/manifest formats (HLS -> MP4 -> DASH -> Auto-detect) before demoting/skipping
-                            if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                            // Si la URL ya dice su tipo (.m3u8/.mpd/.mp4), ciclar MIME
+                            // solo quema reconstrucciones: saltar directo a demote/skip.
+                            val urlPathOnly = activeDirectUrl.substringBefore('#').substringBefore('?').lowercase()
+                            val hasKnownContainerExt = urlPathOnly.endsWith(".m3u8") ||
+                                urlPathOnly.endsWith(".mpd") || urlPathOnly.endsWith(".mp4") ||
+                                urlPathOnly.endsWith(".webm") || urlPathOnly.endsWith(".mkv")
+                            if (!hasKnownContainerExt && (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
-                                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)
                             ) {
                                 val currentMimeUsed = when (forcedMimeType) {
                                     null -> VideoStreamExtractor.inferMimeType(activeDirectUrl, currentStream.label) ?: MIME_AUTO_DETECT
@@ -2449,7 +2474,9 @@ fun NativePlayerScreen(
                                 resumePositionMs = savedPos
                                 connectionPhase = ServerConnectionPhase.ESCALATING_HTTP1
                                 recoveryAttemptsForUrl += 1
-                                headerVariant += 1
+                                // Saltar directo a variante limpia (3): cada variante
+                                // intermedia era un rebuild completo del player.
+                                headerVariant = if (headerVariant < 3) 3 else 4
                                 playerError = null
                                 isBuffering = true
                                 return
@@ -2608,7 +2635,7 @@ fun NativePlayerScreen(
                     if (!isCurrentUrlReady || isServerPinned || session.mediaType == com.example.data.model.MediaType.LIVE) {
                         return@LaunchedEffect
                     }
-                    delay(6_000L)
+                    delay(3_000L)
                     if (activeExoPlayer !== player || !isCurrentUrlReady || isServerPinned) return@LaunchedEffect
                     if (player.isCurrentMediaItemLive || player.isCurrentMediaItemDynamic) return@LaunchedEffect
                     val readyDuration = player.duration
@@ -2872,7 +2899,7 @@ fun NativePlayerScreen(
                     }
 
                     val resolvedList = withContext(Dispatchers.IO) {
-                        kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                        kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                             runCatching {
                                 val fetcher = DefaultWebPageFetcher(context.applicationContext)
                                 val engine = CloudDirectExtractionEngine(fetcher)
@@ -2957,7 +2984,7 @@ fun NativePlayerScreen(
                     mutableStateOf(false)
                 }
                 LaunchedEffect(targetEmbedUrl, webViewReloadNonce) {
-                    delay(450L)
+                    delay(100L)
                     if (capturedDirectUrl != null || playerError != null) return@LaunchedEffect
                     if (!DefaultWebPageFetcher.shouldSkipBackgroundWebView()) {
                         readyToMountSnifferWebView = true
@@ -5067,6 +5094,11 @@ fun NativePlayerScreen(
                 },
                 onConfigChange = { updated ->
                     touchOverlay()
+                    // Re-seleccionar Hz reintenta el motor MEMC desde cero.
+                    if (updated.frameInterpolation != enhancementConfig.frameInterpolation) {
+                        memcFailureRetries = 0
+                        vsyncMemcFailed = false
+                    }
                     ColorToneManager.updateLiveColorConfig(updated.hdrColorConfig)
                     LiveVideoEnhancementManager.syncFromConfig(updated)
                     val nextHealth = glHealthState.resetForChangedEffects(enhancementConfig, updated)

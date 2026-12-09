@@ -116,8 +116,8 @@ data class DevicePerformanceProfile(
         val combined = (scaleFactor * ramFactor).coerceIn(0.35f, 1.25f)
         val minBuf = (exoMinBufferMs * combined).toInt().coerceIn(2_500, 12_000)
         val maxBuf = (exoMaxBufferMs * combined).toInt().coerceAtLeast(minBuf + 3_500).coerceAtMost(28_000)
-        val playStart = (exoBufferForPlaybackMs * combined).toInt().coerceIn(80, 210)
-        val rebuffer = (exoBufferForPlaybackAfterRebufferMs * combined).toInt().coerceIn(360, 1_000)
+        val playStart = (exoBufferForPlaybackMs * combined).toInt().coerceIn(500, 800)
+        val rebuffer = (exoBufferForPlaybackAfterRebufferMs * combined).toInt().coerceIn(1_500, 2_500)
         val targetBytes = (exoTargetBufferBytes * combined).toInt()
             .coerceIn(3 * 1024 * 1024, if (underPressure) 6 * 1024 * 1024 else 24 * 1024 * 1024)
         return AdaptiveExoBufferSpec(

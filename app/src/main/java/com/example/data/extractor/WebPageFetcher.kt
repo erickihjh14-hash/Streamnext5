@@ -670,9 +670,9 @@ class DefaultWebPageFetcher(
             .connectionPool(sharedConnectionPool)
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS, ConnectionSpec.CLEARTEXT))
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(14, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -703,9 +703,10 @@ class DefaultWebPageFetcher(
 
     private val probeClient: OkHttpClient by lazy {
         client.newBuilder()
-            .connectTimeout(4_500, TimeUnit.MILLISECONDS)
-            .readTimeout(5_000, TimeUnit.MILLISECONDS)
-            .writeTimeout(4_000, TimeUnit.MILLISECONDS)
+            .connectTimeout(3_000, TimeUnit.MILLISECONDS)
+            .readTimeout(3_000, TimeUnit.MILLISECONDS)
+            .writeTimeout(3_000, TimeUnit.MILLISECONDS)
+            .callTimeout(4_000, TimeUnit.MILLISECONDS)
             .addNetworkInterceptor(streamingHeaderSanitizer)
             .retryOnConnectionFailure(false)
             .build()
@@ -785,7 +786,7 @@ class DefaultWebPageFetcher(
 
     private suspend fun executeWithRetry(
         request: Request,
-        maxRetries: Int = 2,
+        maxRetries: Int = 1,
         allowHttp1Fallback: Boolean = true,
         useFastTimeouts: Boolean = false
     ): Response {
@@ -813,7 +814,7 @@ class DefaultWebPageFetcher(
                 if (!useFastTimeouts && response.code in RETRYABLE_HTTP_CODES && attempt < maxRetries) {
                     response.close()
                     attempt++
-                    delay(180L * attempt)
+                    delay(80L * attempt)
                     continue
                 }
                 return response
@@ -834,14 +835,14 @@ class DefaultWebPageFetcher(
                 ) {
                     useHttp1 = true
                     attempt++
-                    delay(if (useFastTimeouts) 80L else 180L * attempt)
+                    delay(80L * attempt)
                     continue
                 }
                 if (useFastTimeouts) {
                     throw ioe
                 }
                 attempt++
-                delay(180L * attempt)
+                delay(80L * attempt)
             }
         }
         throw lastError ?: IOException("Error de conexión con el servidor")
@@ -957,7 +958,7 @@ class DefaultWebPageFetcher(
         val initialResponse = try {
             executeWithRetry(
                 request = builder.build(),
-                maxRetries = if (isFastRequest) 1 else 2,
+                maxRetries = 1,
                 useFastTimeouts = isFastRequest
             )
         } catch (ioe: IOException) {
@@ -1915,8 +1916,8 @@ class DefaultWebPageFetcher(
         const val MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private val RETRYABLE_HTTP_CODES = setOf(429, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526)
-        private const val WEBVIEW_TIMEOUT_MS = 7_500L
-        private const val WEBVIEW_INTERACTIVE_TIMEOUT_MS = 12_500L
+        private const val WEBVIEW_TIMEOUT_MS = 5_000L
+        private const val WEBVIEW_INTERACTIVE_TIMEOUT_MS = 8_000L
         private const val MAX_MEMORY_HTTP_CACHE_ENTRIES = 180
         private const val MAX_CACHED_BODY_CHARS = 900_000
         private const val MEMORY_CACHE_TTL_MS = 180_000L
@@ -2476,12 +2477,16 @@ class DefaultWebPageFetcher(
                         listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
                     }
                 )
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
+                // Arranque rápido: un host muerto se abandona en ~5s, no en 28s.
+                // callTimeout 30s es solo red de seguridad (no corta segmentos
+                // legítimos grandes); los reintentos los maneja ExoPlayer.
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .writeTimeout(5, TimeUnit.SECONDS)
+                .callTimeout(30, TimeUnit.SECONDS)
                 .pingInterval(10, TimeUnit.SECONDS)
                 .addNetworkInterceptor(streamingHeaderSanitizer)
-                .retryOnConnectionFailure(true)
+                .retryOnConnectionFailure(false)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()

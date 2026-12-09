@@ -105,7 +105,8 @@ class VideoEnhancementEngineTest {
         )
         assertEquals(FrameInterpolationMode.HZ_120, flagshipHighHzCfg.frameInterpolation)
         assertEquals(BloomMode.SOFT, flagshipHighHzCfg.bloomMode)
-        assertEquals(MotionBlurMode.CINEMATIC, flagshipHighHzCfg.motionBlurMode)
+        // Motion blur apagado por defecto (causaba barrido borroso en paneos)
+        assertEquals(MotionBlurMode.OFF, flagshipHighHzCfg.motionBlurMode)
         assertEquals(DlssMode.BALANCED, flagshipHighHzCfg.dlssMode)
         assertEquals(HdrMode.DYNAMIC, flagshipHighHzCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, flagshipHighHzCfg.dolbyAtmosMode)
@@ -115,27 +116,29 @@ class VideoEnhancementEngineTest {
             isLowEnd = false,
             compatTier = CompatTier.MAINSTREAM
         )
-        assertEquals(FrameInterpolationMode.OFF, mainstreamHighHzCfg.frameInterpolation)
+        // V5: un teléfono normal de 120 Hz SÍ interpola por defecto (antes OFF
+        // → se quedaba en los 24 fps de la fuente).
+        assertEquals(FrameInterpolationMode.HZ_120, mainstreamHighHzCfg.frameInterpolation)
         assertEquals(BloomMode.OFF, mainstreamHighHzCfg.bloomMode)
-        assertEquals(MotionBlurMode.CINEMATIC, mainstreamHighHzCfg.motionBlurMode)
-        assertEquals(DlssMode.PERFORMANCE, mainstreamHighHzCfg.dlssMode)
+        assertEquals(MotionBlurMode.OFF, mainstreamHighHzCfg.motionBlurMode)
+        assertEquals(DlssMode.OFF, mainstreamHighHzCfg.dlssMode)
         assertEquals(HdrMode.DYNAMIC, mainstreamHighHzCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, mainstreamHighHzCfg.dolbyAtmosMode)
 
         val standardCfg = VideoEnhancementMath.recommendedDefaultConfig(maxDisplayRefreshHz = 60f, isLowEnd = false)
-        assertEquals(FrameInterpolationMode.OFF, standardCfg.frameInterpolation)
+        assertEquals(FrameInterpolationMode.HZ_60, standardCfg.frameInterpolation)
         assertEquals(BloomMode.OFF, standardCfg.bloomMode)
-        assertEquals(MotionBlurMode.CINEMATIC, standardCfg.motionBlurMode)
-        assertEquals(DlssMode.PERFORMANCE, standardCfg.dlssMode)
+        assertEquals(MotionBlurMode.OFF, standardCfg.motionBlurMode)
+        assertEquals(DlssMode.OFF, standardCfg.dlssMode)
         assertEquals(HdrMode.DYNAMIC, standardCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, standardCfg.dolbyAtmosMode)
 
-        // Dispositivos de gama baja usan Fluidez Ligera (Motion Blur + HDR + DLSS Rendimiento, sin trabas)
+        // Gama baja: sin interpolación ni efectos pesados por defecto
         val lowEndCfg = VideoEnhancementMath.recommendedDefaultConfig(maxDisplayRefreshHz = 120f, isLowEnd = true)
         assertEquals(FrameInterpolationMode.OFF, lowEndCfg.frameInterpolation)
         assertEquals(BloomMode.OFF, lowEndCfg.bloomMode)
-        assertEquals(MotionBlurMode.CINEMATIC, lowEndCfg.motionBlurMode)
-        assertEquals(DlssMode.PERFORMANCE, lowEndCfg.dlssMode)
+        assertEquals(MotionBlurMode.OFF, lowEndCfg.motionBlurMode)
+        assertEquals(DlssMode.OFF, lowEndCfg.dlssMode)
         assertEquals(HdrMode.DYNAMIC, lowEndCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, lowEndCfg.dolbyAtmosMode)
 
@@ -299,32 +302,32 @@ class VideoEnhancementEngineTest {
         assertEquals(HdrMode.DYNAMIC, flagshipCfg.hdrMode)
         assertEquals(BloomMode.SOFT, flagshipCfg.bloomMode)
         assertEquals(DlssMode.BALANCED, flagshipCfg.dlssMode)
-        assertEquals(MotionBlurMode.CINEMATIC, flagshipCfg.motionBlurMode)
+        // Motion blur apagado por defecto (evita barrido borroso en movimiento)
+        assertEquals(MotionBlurMode.OFF, flagshipCfg.motionBlurMode)
         assertEquals(DolbyAtmosMode.MOVIE, flagshipCfg.dolbyAtmosMode)
         assertTrue(flagshipCfg.hasActiveGlEffects)
         val flagshipEffects = VideoEnhancementMath.buildVideoEffects(flagshipCfg)
-        assertEquals(5, flagshipEffects.size)
+        assertEquals(4, flagshipEffects.size)
         assertTrue(flagshipEffects[0] is FrameInterpolationGlEffect)
-        assertTrue(flagshipEffects[1] is MotionBlurGlEffect)
-        assertTrue(flagshipEffects[2] is HdrGlEffect)
-        assertTrue(flagshipEffects[3] is BloomGlEffect)
+        assertTrue(flagshipEffects[1] is HdrGlEffect)
+        assertTrue(flagshipEffects[2] is BloomGlEffect)
         assertTrue(flagshipEffects.last() is DlssGlEffect)
 
         val standardCfg = VideoEnhancementMath.recommendedDefaultConfig(
             maxDisplayRefreshHz = 60f,
             isLowEnd = false
         )
-        assertEquals(FrameInterpolationMode.OFF, standardCfg.frameInterpolation)
+        // Panel de 60 Hz: interpola a 60, sin blur ni DLSS por defecto
+        assertEquals(FrameInterpolationMode.HZ_60, standardCfg.frameInterpolation)
         assertEquals(HdrMode.DYNAMIC, standardCfg.hdrMode)
         assertEquals(BloomMode.OFF, standardCfg.bloomMode)
-        assertEquals(DlssMode.PERFORMANCE, standardCfg.dlssMode)
-        assertEquals(MotionBlurMode.CINEMATIC, standardCfg.motionBlurMode)
+        assertEquals(DlssMode.OFF, standardCfg.dlssMode)
+        assertEquals(MotionBlurMode.OFF, standardCfg.motionBlurMode)
         assertTrue(standardCfg.hasActiveGlEffects)
         val standardEffects = VideoEnhancementMath.buildVideoEffects(standardCfg)
-        assertEquals(3, standardEffects.size)
-        assertTrue(standardEffects[0] is MotionBlurGlEffect)
-        assertTrue(standardEffects[1] is HdrGlEffect)
-        assertTrue(standardEffects.last() is DlssGlEffect)
+        assertEquals(2, standardEffects.size)
+        assertTrue(standardEffects[0] is FrameInterpolationGlEffect)
+        assertTrue(standardEffects.last() is HdrGlEffect)
     }
 
     @Test
@@ -335,28 +338,27 @@ class VideoEnhancementEngineTest {
             compatTier = CompatTier.FLAGSHIP
         )
 
-        // 1st failure: ONLY FrameInterpolation drops to LIGHTWEIGHT, all 5 effects stay in pipeline
+        // 1st failure: ONLY FrameInterpolation drops to LIGHTWEIGHT, pipeline stays intact
+        // (Motion blur está OFF por defecto → 4 efectos: interp, HDR, bloom, DLSS)
         val step1 = GlEffectHealthState().degradeForFailure(config, isLowEnd = false)
         assertEquals(GlEffectTier.LIGHTWEIGHT, step1.tierFor(GlEffectKind.FRAME_INTERPOLATION))
         assertEquals(GlEffectTier.FULL, step1.tierFor(GlEffectKind.BLOOM))
         assertEquals(GlEffectTier.FULL, step1.tierFor(GlEffectKind.HDR))
-        assertEquals(GlEffectTier.FULL, step1.tierFor(GlEffectKind.MOTION_BLUR))
         assertEquals(GlEffectTier.FULL, step1.tierFor(GlEffectKind.DLSS))
-        assertEquals(5, VideoEnhancementMath.buildVideoEffects(config, healthState = step1).size)
+        assertEquals(4, VideoEnhancementMath.buildVideoEffects(config, healthState = step1).size)
 
-        // 2nd failure: ONLY FrameInterpolation is disabled; MotionBlur, HDR, Bloom, DLSS stay active!
+        // 2nd failure: ONLY FrameInterpolation is disabled; HDR, Bloom, DLSS stay active!
         val step2 = step1.degradeForFailure(config, isLowEnd = false)
         assertEquals(GlEffectTier.DISABLED, step2.tierFor(GlEffectKind.FRAME_INTERPOLATION))
         assertEquals(GlEffectTier.FULL, step2.tierFor(GlEffectKind.BLOOM))
         val survivingAfterStep2 = VideoEnhancementMath.buildVideoEffects(config, healthState = step2)
-        assertEquals(4, survivingAfterStep2.size)
+        assertEquals(3, survivingAfterStep2.size)
         assertFalse(survivingAfterStep2.any { it is FrameInterpolationGlEffect })
-        assertTrue(survivingAfterStep2.any { it is MotionBlurGlEffect })
         assertTrue(survivingAfterStep2.any { it is HdrGlEffect })
         assertTrue(survivingAfterStep2.any { it is BloomGlEffect })
         assertTrue(survivingAfterStep2.any { it is DlssGlEffect })
 
-        // 3rd failure: ONLY Bloom moves to LIGHTWEIGHT while MotionBlur, HDR, DLSS remain FULL
+        // 3rd failure: ONLY Bloom moves to LIGHTWEIGHT while HDR, DLSS remain FULL
         val step3 = step2.degradeForFailure(config, isLowEnd = false)
         assertEquals(GlEffectTier.LIGHTWEIGHT, step3.tierFor(GlEffectKind.BLOOM))
         assertEquals(GlEffectTier.FULL, step3.tierFor(GlEffectKind.HDR))
@@ -993,7 +995,9 @@ class VideoEnhancementEngineTest {
         assertEquals(1920, fhdConstraints.maxWidth)
         assertEquals(1080, fhdConstraints.maxHeight)
         assertEquals(14_000_000, fhdConstraints.maxBitrateBps)
-        assertTrue(fhdConstraints.forceHighestSupportedBitrate)
+        // Sin forzar la rendition más pesada: el ABR arranca en media y sube,
+        // así el primer frame llega mucho antes.
+        assertFalse(fhdConstraints.forceHighestSupportedBitrate)
 
         // NATIVE on unmetered AUTO chooses highest crisp stream without bitrate throttling
         val nativeUnmetered = VideoEnhancementMath.computeTrackSelectionConstraints(
@@ -1003,8 +1007,8 @@ class VideoEnhancementEngineTest {
         )
         assertEquals(3840, nativeUnmetered.maxWidth)
         assertEquals(2160, nativeUnmetered.maxHeight)
-        assertEquals(Int.MAX_VALUE, nativeUnmetered.maxBitrateBps)
-        assertTrue(nativeUnmetered.forceHighestSupportedBitrate)
+        assertEquals(12_000_000, nativeUnmetered.maxBitrateBps)
+        assertFalse(nativeUnmetered.forceHighestSupportedBitrate)
 
         // NATIVE on metered AUTO still allows crisp 720p/1080p (~5.5 Mbps) instead of 1.4 Mbps blocks
         val nativeMetered = VideoEnhancementMath.computeTrackSelectionConstraints(
@@ -1016,7 +1020,7 @@ class VideoEnhancementEngineTest {
         assertEquals(1080, nativeMetered.maxHeight)
         assertEquals(5_500_000, nativeMetered.maxBitrateBps)
 
-        // Explicit DATA_SAVER still enforces 1.4 Mbps & 720p cap
+        // Explicit DATA_SAVER still enforces 720p cap with a usable 3.5 Mbps ceiling
         val saverConstraints = VideoEnhancementMath.computeTrackSelectionConstraints(
             resolutionPreference = VideoResolutionPreference.FHD_1080P,
             performanceProfile = midRange,
@@ -1024,7 +1028,7 @@ class VideoEnhancementEngineTest {
         )
         assertEquals(1280, saverConstraints.maxWidth)
         assertEquals(720, saverConstraints.maxHeight)
-        assertEquals(1_400_000, saverConstraints.maxBitrateBps)
+        assertEquals(3_500_000, saverConstraints.maxBitrateBps)
         assertFalse(saverConstraints.forceHighestSupportedBitrate)
     }
 

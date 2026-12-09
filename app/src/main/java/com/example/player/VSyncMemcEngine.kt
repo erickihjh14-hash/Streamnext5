@@ -164,6 +164,7 @@ internal class VSyncMemcRenderer(
     private var flowComputeEmaMs = 0.0
     private var useCoarseAsFlow = false
     private var lastFrameRateReapplyNs = 0L
+    private var transientErrorCount = 0
 
     fun start() {
         renderThread.start()
@@ -410,13 +411,15 @@ internal class VSyncMemcRenderer(
                 capturedFrameCount++
                 hasPair = true
                 hasQueuedSlot = false
-                computeMotionFieldForActivePair()
+                // Diferido post-swap igual que en doFrame: nunca en el hilo de captura.
+                pendingFlowCompute = true
             } else {
                 // Normal smooth 120Hz cadence: latch newest decoded frame into queued slot
                 // without disturbing the currently interpolating (prev -> curr) pair!
                 if (hasQueuedSlot) {
                     // Catchup if 2 source frames arrived before a VSync promoted the previous one
-                    promoteQueuedSlotAndComputeFlow()
+                    promoteQueuedSlotOnly()
+                    pendingFlowCompute = true
                 }
                 val queued = slotQueued ?: return
                 captureOesIntoSlot(queued)
@@ -426,7 +429,28 @@ internal class VSyncMemcRenderer(
 
             ensureChoreographerRunning()
         } catch (t: Throwable) {
-            triggerFallback(t.message ?: "Error al capturar cuadro decodificado")
+            handleTransientError(t.message ?: "Error al capturar cuadro decodificado")
+        }
+    }
+
+    /**
+     * Errores transitorios (un frame raro, una carrera de surface) ya no matan
+     * el motor: se reintenta recreando la ventana EGL hasta 3 veces. Solo tras
+     * agotar reintentos se cae al fallback — antes, UN error dejaba todo el
+     * episodio a 24 fps en el reproductor GL genérico.
+     */
+    private fun handleTransientError(reason: String) {
+        transientErrorCount++
+        if (transientErrorCount <= 3) {
+            runCatching {
+                if (eglWindowSurface == EGL14.EGL_NO_SURFACE) {
+                    activeDisplaySurface?.let { recreateWindowSurface(it) }
+                }
+            }
+            pacer.requestRedraw()
+            ensureChoreographerRunning()
+        } else {
+            triggerFallback(reason)
         }
     }
 
@@ -459,7 +483,10 @@ internal class VSyncMemcRenderer(
             val decision = pacer.onVsyncTick(
                 vsyncNs = frameTimeNanos,
                 mode = snap.frameInterpolation,
-                displayRefreshHz = displayRefreshHz,
+                // Alimentar al pacer con la CAPACIDAD del panel (y el medido):
+                // si el panel aún no conmuta de 60 Hz, el objetivo no se capa a
+                // 60 para siempre — Choreographer igual marca el ritmo real.
+                displayRefreshHz = maxOf(displayRefreshHz, panelMaxRefreshHz),
                 isPlaying = isPlaybackPlaying
             )
 
@@ -505,7 +532,7 @@ internal class VSyncMemcRenderer(
                 ensureChoreographerRunning()
             }
         } catch (t: Throwable) {
-            triggerFallback(t.message ?: "Error en renderizado VSync MEMC")
+            handleTransientError(t.message ?: "Error en renderizado VSync MEMC")
         }
     }
 
@@ -559,7 +586,7 @@ internal class VSyncMemcRenderer(
         // pase grueso (sigue interpolando, algo menos fino) en vez de bloquear
         // el render thread y perder el vsync completo. La telemetría honesta
         // (fps medido) le dice al usuario la verdad.
-        val runFinePass = flowComputeEmaMs <= 7.0
+        val runFinePass = flowComputeEmaMs <= 5.0
         if (!runFinePass) {
             useCoarseAsFlow = true
             hasFlowReady = true
@@ -652,7 +679,9 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(prog.uniform("uDlssSharpness"), (baseSharp * tuning.dlssSharpness).coerceIn(0f, 1.6f))
         GLES20.glUniform1f(prog.uniform("uUpscaleTech"), snap.upscaleTech.shaderId)
         val dlss4kScale = if (snap.dlss4kUpscale) {
-            maxOf(surfaceWidth.toFloat() / curr.width.coerceAtLeast(1), 2.0f)
+            // Sin piso de 2.0: ese piso activaba la reconstrucción en rejilla
+            // incluso a resolución nativa (fuente de pixelado en movimiento).
+            (surfaceWidth.toFloat() / curr.width.coerceAtLeast(1)).coerceIn(1.0f, 4.5f)
         } else {
             1.0f
         }

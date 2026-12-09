@@ -300,8 +300,10 @@ class CloudDirectExtractionEngine(
                 val now = System.currentTimeMillis()
                 val waitMs = when {
                     directCount >= 2 -> 0L
-                    directCount == 1 -> (75L - (now - firstDirectMs)).coerceAtLeast(0L)
-                    else -> (7_000L - (now - startedMs)).coerceAtLeast(0L)
+                    // Primer directo: salir YA (antes esperaba 75ms extra por si
+                    // aparecía otro; ese detalle retrasaba cada arranque).
+                    directCount == 1 -> 0L
+                    else -> (3_500L - (now - startedMs)).coerceAtLeast(0L)
                 }
                 if (waitMs <= 0L) break
                 val packet = withTimeoutOrNull(waitMs) { resultChannel.receive() } ?: break

@@ -743,6 +743,17 @@ object VideoEnhancementPreferences {
 
         val v3MigratedAlready = prefs.getBoolean(KEY_FLUID_LIGHT_DEFAULTS_V3, false)
         val v4AutoMigratedAlready = prefs.getBoolean(KEY_AUTO_FSR_CLEAN_V4, false)
+        // V5 (una vez): instalaciones viejas guardaron interp=OFF por el default
+        // antiguo "solo flagship". Si el fallback actual sí interpola en este
+        // equipo, se migra ese OFF heredado a la cadencia real del panel. El
+        // usuario puede volver a OFF en ajustes (queda su elección, v5 ya no pisa).
+        val v5MigratedAlready = prefs.getBoolean("fluid_defaults_v5_interp", false)
+        if (!v5MigratedAlready) {
+            prefs.edit().putBoolean("fluid_defaults_v5_interp", true).apply()
+        }
+        val needsV5InterpMigration = !v5MigratedAlready &&
+            savedInterp == FrameInterpolationMode.OFF &&
+            fallback.frameInterpolation != FrameInterpolationMode.OFF
         if (!v3MigratedAlready || !v4AutoMigratedAlready) {
             prefs.edit()
                 .putBoolean(KEY_CINEMA_DEFAULTS_RESTORED_V2, true)
@@ -785,7 +796,8 @@ object VideoEnhancementPreferences {
         val savedDlss4kUpscale = prefs.getBoolean(KEY_DLSS_4K_UPSCALE, false)
 
         return VideoEnhancementConfig(
-            frameInterpolation = savedInterp ?: fallback.frameInterpolation,
+            frameInterpolation = if (needsV5InterpMigration) fallback.frameInterpolation
+            else savedInterp ?: fallback.frameInterpolation,
             bloomMode = savedBloom ?: fallback.bloomMode,
             motionBlurMode = savedMotionBlur ?: fallback.motionBlurMode,
             dlssMode = effectiveDlss,
@@ -878,15 +890,24 @@ object VideoEnhancementMath {
         isLowEnd: Boolean,
         compatTier: CompatTier = if (isLowEnd) CompatTier.LEGACY_TV_OR_LOW_END else CompatTier.MAINSTREAM
     ): VideoEnhancementConfig {
+        // ANTES: interpolación solo en "flagship" estricto → la mayoría de
+        // teléfonos quedaba en 24 fps sin saberlo. AHORA: todo panel ≥60 Hz con
+        // GPU no-legacy interpola por defecto a su cadencia real (120/90/60);
+        // el motor degrada solo (pase grueso) si la GPU no da.
         val hasGpuHeadroom = compatTier == CompatTier.FLAGSHIP && !isLowEnd && maxDisplayRefreshHz >= 85f
+        val canInterpolate = compatTier != CompatTier.LEGACY_TV_OR_LOW_END && !isLowEnd
         val defaultInterp = when {
-            !hasGpuHeadroom -> FrameInterpolationMode.OFF
+            !canInterpolate -> FrameInterpolationMode.OFF
             maxDisplayRefreshHz >= 115f -> FrameInterpolationMode.HZ_120
-            else -> FrameInterpolationMode.HZ_90
+            maxDisplayRefreshHz >= 85f -> FrameInterpolationMode.HZ_90
+            maxDisplayRefreshHz >= 50f -> FrameInterpolationMode.HZ_60
+            else -> FrameInterpolationMode.OFF
         }
         val defaultBloom = if (hasGpuHeadroom) BloomMode.SOFT else BloomMode.OFF
-        val defaultDlss = if (hasGpuHeadroom) DlssMode.BALANCED else DlssMode.PERFORMANCE
-        val defaultMotionBlur = MotionBlurMode.CINEMATIC
+        val defaultDlss = if (hasGpuHeadroom) DlssMode.BALANCED else DlssMode.OFF
+        // Motion blur APAGADO por defecto: era la causa principal del barrido
+        // borroso durante paneos. Quien lo quiera, lo activa en ajustes.
+        val defaultMotionBlur = MotionBlurMode.OFF
         val defaultHdr = HdrMode.DYNAMIC
         val defaultAtmos = DolbyAtmosMode.MOVIE
 
@@ -944,7 +965,9 @@ object VideoEnhancementMath {
                 maxWidth = safeMaxW,
                 maxHeight = safeMaxH,
                 maxBitrateBps = resolutionPreference.maxBitrateBps,
-                forceHighestSupportedBitrate = isHighQualityTier,
+                // false: arrancar en una rendition media y subir con ABR es lo que
+                // más acelera el primer frame (antes forzaba la más pesada/4K).
+                forceHighestSupportedBitrate = false,
                 exceedVideoConstraintsIfNecessary = true
             )
         }
@@ -968,8 +991,8 @@ object VideoEnhancementMath {
             else -> TrackSelectionConstraints(
                 maxWidth = if (performanceProfile.isLowRamDevice) 1920 else 3840,
                 maxHeight = if (performanceProfile.isLowRamDevice) 1080 else 2160,
-                maxBitrateBps = Int.MAX_VALUE,
-                forceHighestSupportedBitrate = true,
+                maxBitrateBps = 12_000_000,
+                forceHighestSupportedBitrate = false,
                 exceedVideoConstraintsIfNecessary = true
             )
         }
@@ -1130,6 +1153,11 @@ object VideoEnhancementMath {
             }
         }
 
+        // Nitidez con techo en HD+: por encima de 0.82 el realce amplificaba
+        // bloques de compresión (pixelado). Y si el usuario tiene DLSS en OFF,
+        // el auto-calibrado ya no lo enciende a escondidas.
+        val cappedSharpness = if (effectiveHeight >= 720) minOf(targetSharpness, 0.6f) else targetSharpness
+        val userDisabledDlss = baseConfig.dlssMode == DlssMode.OFF && !baseConfig.dlss4kUpscale
         val calibrated = baseConfig.copy(
             hdrMode = if (baseConfig.hdrMode == HdrMode.OFF) HdrMode.DYNAMIC else baseConfig.hdrMode,
             hdrColorConfig = baseConfig.hdrColorConfig.copy(
@@ -1138,12 +1166,12 @@ object VideoEnhancementMath {
                 highlightProtection = minOf(baseConfig.hdrColorConfig.highlightProtection, 0.72f),
                 dynamicHeadroomStrength = minOf(baseConfig.hdrColorConfig.dynamicHeadroomStrength, 0.70f)
             ).normalized(),
-            dlssMode = targetDlss,
+            dlssMode = if (userDisabledDlss) DlssMode.OFF else targetDlss,
             upscaleTech = targetUpscale,
             deblockMode = targetDeblock,
             debandMode = targetDeband,
             liveTuning = baseConfig.liveTuning.copy(
-                dlssSharpness = targetSharpness,
+                dlssSharpness = if (userDisabledDlss) 0f else cappedSharpness,
                 deblockStrength = targetDeblockStrength,
                 debandStrength = targetDebandStrength
             ).normalized()
@@ -1398,7 +1426,8 @@ object VideoEnhancementMath {
     ): Int {
         if (mode == FrameInterpolationMode.OFF) return baseBufferMs
         val targetHeadroomMs = if (mode.targetHz >= 120 || mode.exactMidFrames >= 2) 640 else 520
-        return maxOf(baseBufferMs, targetHeadroomMs)
+        // Techo honesto: el piso de interpolación ya no infla el buffer de arranque.
+        return minOf(maxOf(baseBufferMs, targetHeadroomMs), 800)
     }
 
     /**
