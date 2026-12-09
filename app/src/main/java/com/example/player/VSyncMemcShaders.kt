@@ -164,6 +164,22 @@ internal object VSyncMemcShaders {
                 }
             }
 
+            // Stage 1b: segunda pasada lejana desde el mejor actual. Con una
+            // sola pasada de 22px el alcance real desde cero era 22+10+4=36px
+            // aunque el clamp declara 48: en paneos rápidos (caídas, cámaras
+            // que siguen al personaje) el flujo se saturaba corto y el warp
+            // barría en la dirección del paneo. Repetir el paso largo permite
+            // llegar al tope de 48px también sin predictor temporal válido.
+            vec2 center1b = bestVel;
+            for (int i = 0; i < 8; i++) {
+                vec2 cand = clamp(center1b + dirs[i] * step1, -maxVel, maxVel);
+                float c = blockSad5(uv, cand, patchStep) + 0.002 * length(cand / maxVel);
+                if (c < bestCost) {
+                    bestCost = c;
+                    bestVel = cand;
+                }
+            }
+
             // Stage 2: Medium displacement sweep (+-10px)
             vec2 center2 = bestVel;
             vec2 step2 = safeTexel * 10.0;
@@ -275,8 +291,8 @@ internal object VSyncMemcShaders {
             float lC = calcLuma(texture2D(uTexCurr, uv).rgb);
             vec2 cdx = vec2(uCoarseTexelSize.x, 0.0);
             vec2 cdy = vec2(0.0, uCoarseTexelSize.y);
-            vec2 vAcc = decodeFlow48(fC.rg, maxVel) * (0.45 + 0.55 * fC.b);
-            float wSum = 0.45 + 0.55 * fC.b;
+            vec2 vAcc = decodeFlow48(fC.rg, maxVel) * (0.12 + 0.88 * fC.b);
+            float wSum = 0.12 + 0.88 * fC.b;
 
             vec2 offs[4];
             offs[0] = -cdx;
@@ -464,9 +480,9 @@ internal object VSyncMemcShaders {
                     float lBase = calcLuma(currBase);
                     vec2 fdx = vec2(uFlowTexelSize.x, 0.0);
                     vec2 fdy = vec2(0.0, uFlowTexelSize.y);
-                    vec2 vAcc = decodeFlow48(fRaw.rg, maxVel) * (0.45 + 0.55 * fRaw.b);
-                    float cAcc = fRaw.b * (0.45 + 0.55 * fRaw.b);
-                    float wSum = 0.45 + 0.55 * fRaw.b;
+                    vec2 vAcc = decodeFlow48(fRaw.rg, maxVel) * (0.12 + 0.88 * fRaw.b);
+                    float cAcc = fRaw.b * (0.12 + 0.88 * fRaw.b);
+                    float wSum = 0.12 + 0.88 * fRaw.b;
 
                     vec2 fOffs[4];
                     fOffs[0] = -fdx;
@@ -511,6 +527,18 @@ internal object VSyncMemcShaders {
                         activeVel = vec2(0.0);
                     }
 
+                    // Gate por confianza: donde el flujo no es fiable (follaje,
+                    // detalle fino, oclusiones en paneos rápidos) su vector es
+                    // ruido de cuantización/bloque — deformar con él barría la
+                    // imagen (rastro vertical y fantasma doble en los frames
+                    // interpolados, mientras los reales se veían nítidos). Se
+                    // recorta el desplazamiento y al final se mezcla con el
+                    // frame real más cercano SIN deformar (cleanHold): en esas
+                    // zonas se ve un frame real quieto en vez de una síntesis
+                    // embarrada. Menos "fluido" ahí, pero limpio y estable.
+                    float confGate = smoothstep(0.15, 0.50, activeConf);
+                    activeVel *= (0.25 + 0.75 * confGate);
+
                     // Fuerza de interpolación en vivo: 0 = sin deformar (frame
                     // actual limpio), 1 = flujo completo.
                     activeVel *= clamp(uWarpStrength, 0.0, 1.5);
@@ -554,6 +582,17 @@ internal object VSyncMemcShaders {
                         wCurr = mix(effAlpha, snapCurr, occMask * 0.72);
                     }
                     rgb = mix(colP, colC, wCurr);
+
+                    // Respaldo limpio para flujo no fiable: frame real más
+                    // cercano sin deformar (sin rastro ni fantasma). El
+                    // mezclado es suave porque confGate viene del campo de
+                    // flujo ya suavizado por el gather bilateral.
+                    if (confGate < 0.99) {
+                        vec3 cleanHold = (effAlpha < 0.5)
+                            ? texture2D(uTexPrev, uv).rgb
+                            : texture2D(uTexCurr, uv).rgb;
+                        rgb = mix(cleanHold, rgb, confGate);
+                    }
                 }
             }
 

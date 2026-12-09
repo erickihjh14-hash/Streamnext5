@@ -755,7 +755,13 @@ internal class VSyncMemcRenderer(
         // es lo que tarda el frame fuente en llegar (8-42 ms). Si el pase fino
         // no cupo, se degrada a grueso (sigue interpolando) en vez de retrasar
         // la cadencia. La EMA se actualiza en el hilo de render (un solo escritor).
-        val runFinePass = flowComputeEmaMs <= 5.0
+        // 12 ms (antes 5): el EMA mide sumisión CPU en el hilo de flujo, no el
+        // tiempo GPU, y con 5 ms casi todo caía a coarse-only — flujo a 1/4 res
+        // deformando follaje/detalle fino = barrido en los frames interpolados
+        // (confirmado en captura del usuario). El ancla de fase por captura
+        // absorbe entregas tardías sin invertir el movimiento, así que cabe
+        // pagar el pase fino más seguido.
+        val runFinePass = flowComputeEmaMs <= 12.0
         if (!runFinePass) {
             deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return
@@ -804,7 +810,7 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(cProg.uniform("uHasPrevFlow"), if (presentPairSeq >= 0 && seq >= 1) 1.0f else 0.0f)
         drawQuad(cProg.posHandle)
 
-        val runFinePass = flowComputeEmaMs <= 5.0
+        val runFinePass = flowComputeEmaMs <= 12.0
         if (!runFinePass) {
             deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return

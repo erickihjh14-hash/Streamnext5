@@ -146,6 +146,8 @@ class VSyncMemcEngineTest {
         assertTrue(coarse.contains("blockSad5"))
         assertTrue(coarse.contains("48.0"))
         assertTrue(coarse.contains("diffSum > 2.35"))
+        // Segunda pasada lejana: sin ella el alcance real desde cero era 36px.
+        assertTrue(coarse.contains("Stage 1b"))
 
         assertTrue(fine.contains("refineTensorFlow"))
         assertTrue(fine.contains("fbErrPx"))
@@ -155,6 +157,10 @@ class VSyncMemcEngineTest {
         assertFalse(present.contains("curvedAccel"))
         assertFalse(present.contains("curvedOffset"))
         assertTrue(present.contains("occMask"))
+        // Gate por confianza + hold limpio: sin flujo fiable se muestra el
+        // frame real más cercano en vez de deformar con ruido (barrido).
+        assertTrue(present.contains("confGate"))
+        assertTrue(present.contains("cleanHold"))
         assertTrue(present.contains("reconstruct4kPattern"))
         assertTrue(present.contains("cleanSignalGuard"))
         assertTrue(present.contains("uBloomIntensity"))
