@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Andromeda</string>
+    <string name="download_channel_name">Descargas offline</string>
+    <string name="download_channel_description">Progreso de películas y episodios guardados sin conexión</string>
+    <string name="stream_prefetch_title">Precarga de metadatos de video</string>
+    <string name="stream_prefetch_subtitle">Precarga enlaces y metadatos de tus fuentes más visitadas para acelerar el inicio.</string>
+    <string name="stream_prefetch_status_disabled">Desactivada</string>
+    <string name="stream_prefetch_status_paused_data_saver">Pausada en Ahorro de Datos</string>
+    <string name="stream_prefetch_learning_sources">Aprendiendo tus fuentes más visitadas…</string>
+    <string name="stream_prefetch_reset_history">Restablecer fuentes frecuentes</string>
+    <string name="stream_prefetch_chip_on">Precarga rápida: ON</string>
+    <string name="stream_prefetch_chip_off">Precarga rápida: OFF</string>
+    <string name="ai_recovery_button_label">Asistente IA · Reparar / Saltar reCAPTCHA</string>
+    <string name="ai_recovery_detail_button_label">Rescatar con IA (Gemini)</string>
+    <string name="ai_recovery_analyzing">IA Gemini diagnosticando bloqueo y buscando espejos limpios…</string>
+</resources>

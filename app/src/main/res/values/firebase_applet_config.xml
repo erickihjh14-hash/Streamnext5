@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-cinehub-b696c1bc-0d74-4579-9d4a-68211c81828e</string>
+    <string name="recaptcha_site_key" translatable="false">6LeubSMuAAAAAGjtiUg3U4hr3lEYPEQTdryFXo4q</string>
+</resources>

@@ -1,0 +1,375 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUrl(u) {
+      return u is string && u.size() >= 8 && u.size() <= 500 && u.matches('^https?://.+');
+    }
+
+    function isValidOptionalUrl(u) {
+      return u is string && (u.size() == 0 || (u.size() >= 8 && u.size() <= 500 && u.matches('^https?://.+')));
+    }
+
+    function isValidHistoryUrl(u) {
+      return u is string && u.size() >= 8 && u.size() <= 2000 && u.matches('^https?://.+');
+    }
+
+    function isValidOptionalHistoryUrl(u) {
+      return u is string && (u.size() == 0 || (u.size() >= 8 && u.size() <= 2000 && u.matches('^https?://.+')));
+    }
+
+    function isValidHex(h) {
+      return h is string && h.size() == 7 && h.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidSourceCategory(c) {
+      return c in ['Películas', 'Series', 'Anime', 'En vivo', 'Deportes', 'Documentales', 'Otro'];
+    }
+
+    function isValidBookmarkCategory(c) {
+      return c in ['Para ver', 'Películas', 'Series', 'En vivo', 'Favoritos'];
+    }
+
+    function isValidMediaType(t) {
+      return t in ['movie', 'series', 'live'];
+    }
+
+    function isValidSource(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 60 &&
+             isValidUrl(data.url) &&
+             isValidSourceCategory(data.category) &&
+             data.description is string &&
+             data.description.size() <= 200 &&
+             isValidHex(data.accentHex) &&
+             data.isFavorite is bool &&
+             data.useDesktopMode is bool &&
+             data.itemSelector is string &&
+             data.itemSelector.size() <= 120 &&
+             data.titleSelector is string &&
+             data.titleSelector.size() <= 120 &&
+             data.posterSelector is string &&
+             data.posterSelector.size() <= 120 &&
+             data.linkSelector is string &&
+             data.linkSelector.size() <= 120 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidBookmark(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 120 &&
+             isValidUrl(data.url) &&
+             data.sourceName is string &&
+             data.sourceName.size() <= 60 &&
+             isValidOptionalUrl(data.posterUrl) &&
+             isValidMediaType(data.mediaType) &&
+             isValidBookmarkCategory(data.category) &&
+             data.notes is string &&
+             data.notes.size() <= 300 &&
+             data.isWatched is bool &&
+             data.isFavorite is bool &&
+             data.lastOpenedAtMillis is int &&
+             data.lastOpenedAtMillis >= 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidHistoryItem(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 140 &&
+             isValidHistoryUrl(data.detailUrl) &&
+             isValidOptionalHistoryUrl(data.streamUrl) &&
+             isValidOptionalHistoryUrl(data.posterUrl) &&
+             data.sourceName is string &&
+             data.sourceName.size() <= 60 &&
+             isValidMediaType(data.mediaType) &&
+             data.episodeLabel is string &&
+             data.episodeLabel.size() <= 140 &&
+             data.positionMs is int &&
+             data.positionMs >= 0 &&
+             data.durationMs is int &&
+             data.durationMs >= 0 &&
+             data.watchedAtMillis is int &&
+             data.watchedAtMillis >= 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidHostedMediaType(t) {
+      return t in ['movie', 'series'];
+    }
+
+    function isValidHostedMedia(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 140 &&
+             isValidHostedMediaType(data.mediaType) &&
+             isValidHistoryUrl(data.streamUrl) &&
+             isValidOptionalHistoryUrl(data.vidhideUrl) &&
+             isValidOptionalHistoryUrl(data.backupStreamUrl) &&
+             isValidOptionalHistoryUrl(data.posterUrl) &&
+             data.synopsis is string &&
+             data.synopsis.size() <= 600 &&
+             data.year is string &&
+             data.year.size() <= 12 &&
+             data.qualityLabel is string &&
+             data.qualityLabel.size() <= 40 &&
+             isValidOptionalHistoryUrl(data.originPageUrl) &&
+             data.sourceLabel is string &&
+             data.sourceLabel.size() >= 1 &&
+             data.sourceLabel.size() <= 60 &&
+             data.pinned is bool &&
+             data.episodeCount is int &&
+             data.episodeCount >= 0 &&
+             data.episodeCount <= 5000 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidHostedEpisode(data, userId, mediaId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.mediaId is string &&
+             data.mediaId == mediaId &&
+             data.seasonNumber is int &&
+             data.seasonNumber >= 1 &&
+             data.seasonNumber <= 200 &&
+             data.episodeNumber is int &&
+             data.episodeNumber >= 1 &&
+             data.episodeNumber <= 5000 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 140 &&
+             isValidHistoryUrl(data.streamUrl) &&
+             isValidOptionalHistoryUrl(data.vidhideUrl) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    match /users/{userId}/sources/{sourceId} {
+      allow get: if isOwner(userId) && isValidId(sourceId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(sourceId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'url', 'category', 'description',
+                         'accentHex', 'isFavorite', 'useDesktopMode',
+                         'itemSelector', 'titleSelector', 'posterSelector', 'linkSelector',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'url', 'category', 'description',
+                         'accentHex', 'isFavorite', 'useDesktopMode',
+                         'itemSelector', 'titleSelector', 'posterSelector', 'linkSelector',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSource(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(sourceId) &&
+                       isValidSource(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'url', 'category', 'description', 'accentHex',
+                           'isFavorite', 'useDesktopMode',
+                           'itemSelector', 'titleSelector', 'posterSelector', 'linkSelector',
+                           'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(sourceId);
+    }
+
+    match /users/{userId}/bookmarks/{bookmarkId} {
+      allow get: if isOwner(userId) && isValidId(bookmarkId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(bookmarkId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'url', 'sourceName', 'posterUrl', 'mediaType',
+                         'category', 'notes', 'isWatched', 'isFavorite',
+                         'lastOpenedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'url', 'sourceName', 'posterUrl', 'mediaType',
+                         'category', 'notes', 'isWatched', 'isFavorite',
+                         'lastOpenedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBookmark(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(bookmarkId) &&
+                       isValidBookmark(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isWatched', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['lastOpenedAtMillis', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'url', 'sourceName', 'posterUrl', 'mediaType',
+                           'category', 'notes', 'isWatched', 'isFavorite',
+                           'lastOpenedAtMillis', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(bookmarkId);
+    }
+
+    match /users/{userId}/history/{historyId} {
+      allow get: if isOwner(userId) && isValidId(historyId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(historyId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'detailUrl', 'streamUrl', 'posterUrl',
+                         'sourceName', 'mediaType', 'episodeLabel', 'positionMs',
+                         'durationMs', 'watchedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'detailUrl', 'streamUrl', 'posterUrl',
+                         'sourceName', 'mediaType', 'episodeLabel', 'positionMs',
+                         'durationMs', 'watchedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidHistoryItem(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(historyId) &&
+                       isValidHistoryItem(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'positionMs', 'durationMs', 'watchedAtMillis', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'detailUrl', 'streamUrl', 'posterUrl',
+                           'sourceName', 'mediaType', 'episodeLabel', 'positionMs',
+                           'durationMs', 'watchedAtMillis', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(historyId);
+    }
+
+    match /users/{userId}/hosted_media/{mediaId} {
+      allow get: if isOwner(userId) && isValidId(mediaId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(mediaId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'mediaType', 'streamUrl', 'vidhideUrl',
+                         'backupStreamUrl', 'posterUrl', 'synopsis', 'year',
+                         'qualityLabel', 'originPageUrl', 'sourceLabel', 'pinned',
+                         'episodeCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'mediaType', 'streamUrl', 'vidhideUrl',
+                         'backupStreamUrl', 'posterUrl', 'synopsis', 'year',
+                         'qualityLabel', 'originPageUrl', 'sourceLabel', 'pinned',
+                         'episodeCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidHostedMedia(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(mediaId) &&
+                       isValidHostedMedia(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['episodeCount', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'mediaType', 'streamUrl', 'vidhideUrl',
+                           'backupStreamUrl', 'posterUrl', 'synopsis', 'year',
+                           'qualityLabel', 'originPageUrl', 'sourceLabel', 'pinned',
+                           'episodeCount', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(mediaId);
+
+      match /episodes/{episodeId} {
+        allow get: if isOwner(userId) && isValidId(mediaId) && isValidId(episodeId);
+        allow list: if isOwner(userId) && isValidId(mediaId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(mediaId) &&
+                         isValidId(episodeId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'mediaId', 'seasonNumber', 'episodeNumber',
+                           'title', 'streamUrl', 'vidhideUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'mediaId', 'seasonNumber', 'episodeNumber',
+                           'title', 'streamUrl', 'vidhideUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidHostedEpisode(incoming(), userId, mediaId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(mediaId) &&
+                         isValidId(episodeId) &&
+                         isValidHostedEpisode(incoming(), userId, mediaId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().mediaId == existing().mediaId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'seasonNumber', 'episodeNumber', 'title',
+                           'streamUrl', 'vidhideUrl', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(mediaId) && isValidId(episodeId);
+      }
+    }
+  }
+}

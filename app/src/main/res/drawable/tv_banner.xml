@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Deep Andromeda void black background -->
+    <path
+        android:fillColor="#050508"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Subtle neon purple galactic ambient glows -->
+    <path
+        android:fillColor="#249D34FF"
+        android:pathData="M205,0L320,0L320,125L255,125Z" />
+    <path
+        android:fillColor="#1AD946EF"
+        android:pathData="M0,120L105,180L0,180Z" />
+
+    <!-- Left neon purple vertical accent bar -->
+    <path
+        android:fillColor="#9D34FF"
+        android:pathData="M0,0h8v180h-8z" />
+
+    <!-- Central cosmic badge with neon purple rim -->
+    <path
+        android:fillColor="#0E0B1A"
+        android:strokeWidth="2"
+        android:strokeColor="#9D34FF"
+        android:pathData="M48,54h56c6.6,0 12,5.4 12,12v48c0,6.6 -5.4,12 -12,12H48c-6.6,0 -12,-5.4 -12,-12V66c0,-6.6 5.4,-12 12,-12z" />
+
+    <!-- Stylized orbital galaxy ring + glowing core + play triangle inside badge -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="2.2"
+        android:strokeColor="#D946EF"
+        android:pathData="M50,104 C56,76 86,62 102,76 C112,86 92,114 64,114 C52,114 48,109 50,104 Z" />
+    <path
+        android:fillColor="#9D34FF"
+        android:pathData="M67,77L89,90L67,103Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M95,69a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0z" />
+
+    <!-- Geometric ANDROMEDA wordmark -->
+    <!-- A -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M135,75h5l6,24h-4.2l-1.2,-5h-6.2l-1.2,5H129zM135.4,90h4.2l-2.1,-9z" />
+    <!-- N -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M149,75h4v24h-4v-15l-0,0z M149,75h4l8,15v-15h4v24h-4l-8,-15v15h-4z" />
+    <!-- D -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M168,75h9c4.4,0 7,3.1 7,8v8c0,4.9 -2.6,8 -7,8h-9zM172,79v16h4.5c2.2,0 3.5,-1.5 3.5,-4v-8c0,-2.5 -1.3,-4 -3.5,-4z" />
+    <!-- R -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M187,75h10c3,0 5,2 5,4.8v4.5c0,2.1 -1.2,3.7 -3,4.3l3.6,10.4h-4.3l-3.2,-9.6H191V99h-4zM191,79v6.5h5.5c1,0 1.6,-0.6 1.6,-1.6v-3.3c0,-1 -0.6,-1.6 -1.6,-1.6z" />
+    <!-- O -->
+    <path
+        android:fillColor="#D946EF"
+        android:pathData="M206,82c0,-4.5 2.8,-7.3 7.5,-7.3s7.5,2.8 7.5,7.3v10c0,4.5 -2.8,7.3 -7.5,7.3s-7.5,-2.8 -7.5,-7.3zM210,82.2v9.6c0,2.2 1.3,3.5 3.5,3.5s3.5,-1.3 3.5,-3.5v-9.6c0,-2.2 -1.3,-3.5 -3.5,-3.5s-3.5,1.3 -3.5,3.5z" />
+    <!-- M -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M224,75h4.2l4.3,10l4.3,-10H241v24h-4V83.5l-4.5,9.5l-4.5,-9.5V99h-4z" />
+    <!-- E -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M244,75h13v4h-9v5.5h7.5v4h-7.5v6.5h9v4h-13z" />
+    <!-- D -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M260,75h8.5c4.2,0 6.8,3 6.8,7.8v8.4c0,4.8 -2.6,7.8 -6.8,7.8H260zM264,79v16h4.2c2.1,0 3.3,-1.4 3.3,-3.8v-8.4c0,-2.4 -1.2,-3.8 -3.3,-3.8z" />
+    <!-- A -->
+    <path
+        android:fillColor="#9D34FF"
+        android:pathData="M284,75h5l6,24h-4.2l-1.2,-5h-6.2l-1.2,5H278zM284.4,90h4.2l-2.1,-9z" />
+
+    <!-- Neon purple accent underline bar -->
+    <path
+        android:fillColor="#9D34FF"
+        android:pathData="M130,107h96v4h-96z" />
+    <path
+        android:fillColor="#D946EF"
+        android:pathData="M232,107h63v4h-63z" />
+</vector>

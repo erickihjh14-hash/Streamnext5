@@ -1,0 +1,421 @@
+{
+  "entities": {
+    "StreamingSource": {
+      "title": "StreamingSource",
+      "description": "A user-managed external streaming website repository added to CineHub.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the streaming website."
+        },
+        "url": {
+          "type": "string",
+          "description": "HTTP/HTTPS URL of the streaming website repository."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Películas", "Series", "Anime", "En vivo", "Deportes", "Documentales", "Otro"],
+          "description": "Content category for organizing the source."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional short note about the streaming source."
+        },
+        "accentHex": {
+          "type": "string",
+          "description": "6-digit hex color accent for the source badge."
+        },
+        "isFavorite": {
+          "type": "boolean",
+          "description": "Whether the source is pinned as a favorite."
+        },
+        "useDesktopMode": {
+          "type": "boolean",
+          "description": "Whether to request desktop HTML/player headers."
+        },
+        "itemSelector": {
+          "type": "string",
+          "description": "Optional CSS selector for media cards on this website."
+        },
+        "titleSelector": {
+          "type": "string",
+          "description": "Optional CSS selector for item titles."
+        },
+        "posterSelector": {
+          "type": "string",
+          "description": "Optional CSS selector for item poster images."
+        },
+        "linkSelector": {
+          "type": "string",
+          "description": "Optional CSS selector for item links."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "url",
+        "category",
+        "description",
+        "accentHex",
+        "isFavorite",
+        "useDesktopMode",
+        "itemSelector",
+        "titleSelector",
+        "posterSelector",
+        "linkSelector",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContentBookmark": {
+      "title": "ContentBookmark",
+      "description": "A personalized streaming content bookmark pointing to an extracted movie, series, or stream.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the bookmarked movie, series, or stream."
+        },
+        "url": {
+          "type": "string",
+          "description": "Direct HTTP/HTTPS URL to the bookmarked content or detail page."
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Human-readable name of the external source repository."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "Optional poster image URL extracted from the source."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["movie", "series", "live"],
+          "description": "Type of media item."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Para ver", "Películas", "Series", "En vivo", "Favoritos"],
+          "description": "Watchlist or genre bucket for the bookmark."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional episode number, synopsis snippet, or personal notes."
+        },
+        "isWatched": {
+          "type": "boolean",
+          "description": "Whether the user marked this bookmark as watched."
+        },
+        "isFavorite": {
+          "type": "boolean",
+          "description": "Whether this bookmark is pinned to favorites."
+        },
+        "lastOpenedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the bookmark was last launched."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "url",
+        "sourceName",
+        "posterUrl",
+        "mediaType",
+        "category",
+        "notes",
+        "isWatched",
+        "isFavorite",
+        "lastOpenedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchHistoryItem": {
+      "title": "WatchHistoryItem",
+      "description": "A user playback history record tracking watched movies, series episodes, and web streams.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the watched movie, series, or web stream."
+        },
+        "detailUrl": {
+          "type": "string",
+          "description": "HTTP/HTTPS detail or page URL for reopening the item."
+        },
+        "streamUrl": {
+          "type": "string",
+          "description": "Optional direct stream URL."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "Optional poster image URL."
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Name of the source website or browser."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["movie", "series", "live"],
+          "description": "Type of media item."
+        },
+        "episodeLabel": {
+          "type": "string",
+          "description": "Optional season/episode or subtitle label."
+        },
+        "positionMs": {
+          "type": "integer",
+          "description": "Last saved playback position in milliseconds."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total media duration in milliseconds if known."
+        },
+        "watchedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the item was last played."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "detailUrl",
+        "streamUrl",
+        "posterUrl",
+        "sourceName",
+        "mediaType",
+        "episodeLabel",
+        "positionMs",
+        "durationMs",
+        "watchedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostedMediaItem": {
+      "title": "HostedMediaItem",
+      "description": "A user-hosted movie or series stored in their personal StreamNext server with direct MP4/HLS/DASH or VidHide playback links.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Movie or series title hosted in the personal server."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["movie", "series"],
+          "description": "Whether this hosted record is a movie or series."
+        },
+        "streamUrl": {
+          "type": "string",
+          "description": "Primary direct MP4/HLS/DASH or VidHide URL."
+        },
+        "vidhideUrl": {
+          "type": "string",
+          "description": "Optional VidHide / FileHide mirror or embed URL."
+        },
+        "backupStreamUrl": {
+          "type": "string",
+          "description": "Optional backup stream URL if primary mirror fails."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "Optional HTTP/HTTPS poster artwork URL."
+        },
+        "synopsis": {
+          "type": "string",
+          "description": "Optional synopsis or description."
+        },
+        "year": {
+          "type": "string",
+          "description": "Optional release year."
+        },
+        "qualityLabel": {
+          "type": "string",
+          "description": "Optional resolution/quality badge such as 1080p, 4K, VidHide HLS."
+        },
+        "originPageUrl": {
+          "type": "string",
+          "description": "Optional origin webpage URL when cloned from search/catalog."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "description": "Origin/server label (e.g. Mi Servidor, VidHide, Directo)."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether this item is pinned to the top of Mi Servidor."
+        },
+        "episodeCount": {
+          "type": "integer",
+          "description": "Number of hosted episodes inside the episodes subcollection."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "mediaType",
+        "streamUrl",
+        "vidhideUrl",
+        "backupStreamUrl",
+        "posterUrl",
+        "synopsis",
+        "year",
+        "qualityLabel",
+        "originPageUrl",
+        "sourceLabel",
+        "pinned",
+        "episodeCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostedEpisode": {
+      "title": "HostedEpisode",
+      "description": "An episode hosted under a HostedMediaItem series with direct or VidHide links.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "mediaId": {
+          "type": "string",
+          "description": "Parent hosted_media document ID."
+        },
+        "seasonNumber": {
+          "type": "integer",
+          "description": "1-indexed season number."
+        },
+        "episodeNumber": {
+          "type": "integer",
+          "description": "1-indexed episode number."
+        },
+        "title": {
+          "type": "string",
+          "description": "Episode display title."
+        },
+        "streamUrl": {
+          "type": "string",
+          "description": "Primary direct or VidHide URL for this episode."
+        },
+        "vidhideUrl": {
+          "type": "string",
+          "description": "Optional VidHide link for this episode."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "mediaId",
+        "seasonNumber",
+        "episodeNumber",
+        "title",
+        "streamUrl",
+        "vidhideUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/sources/{sourceId}": {
+      "schema": {
+        "$ref": "#/entities/StreamingSource"
+      },
+      "description": "User-scoped custom external streaming website repositories."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": {
+        "$ref": "#/entities/ContentBookmark"
+      },
+      "description": "User-scoped personalized content bookmarks."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": {
+        "$ref": "#/entities/WatchHistoryItem"
+      },
+      "description": "User-scoped watch history and playback resume progress."
+    },
+    "/users/{userId}/hosted_media/{mediaId}": {
+      "schema": {
+        "$ref": "#/entities/HostedMediaItem"
+      },
+      "description": "User-scoped personal media server entries (movies and series)."
+    },
+    "/users/{userId}/hosted_media/{mediaId}/episodes/{episodeId}": {
+      "schema": {
+        "$ref": "#/entities/HostedEpisode"
+      },
+      "description": "Episode documents hosted under a personal server series."
+    }
+  }
+}

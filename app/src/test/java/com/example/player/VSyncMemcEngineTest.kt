@@ -1,0 +1,245 @@
+package com.example.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VSyncMemcEngineTest {
+
+    @Test
+    fun vsyncPhasePacer_deliversTrue120Fps90FpsAnd60FpsFrom24pSource() {
+        // 1. 24 FPS source on 120Hz hardware display targeting 120 Hz -> ~120 rendered swaps/sec, continuous phases
+        val pacer120 = VSyncPhasePacer()
+        pacer120.setDeclaredSourceFps(24f, 1.0f)
+        val srcPeriodNs = 41_666_667L // 24 FPS
+        val vsync120Ns = 8_333_333L   // 120 Hz
+
+        // Bootstrap first pair (frame 0 & frame 1)
+        assertTrue(pacer120.onSourceFrameArrived(arrivalNs = 0L, mediaPtsNs = 0L, declaredSourceFps = 24f))
+        assertFalse(pacer120.onSourceFrameArrived(arrivalNs = srcPeriodNs, mediaPtsNs = srcPeriodNs, declaredSourceFps = 24f))
+
+        var nextSrcArrival = srcPeriodNs * 2L
+        var renderedCount = 0
+        var promotions = 0
+        val sampleAlphas = mutableListOf<Float>()
+
+        // Simulate 1 full second (120 hardware VSync ticks)
+        for (tick in 1..120) {
+            val nowNs = srcPeriodNs + tick * vsync120Ns
+            if (nowNs >= nextSrcArrival) {
+                pacer120.onSourceFrameArrived(arrivalNs = nextSrcArrival, mediaPtsNs = nextSrcArrival, declaredSourceFps = 24f)
+                nextSrcArrival += srcPeriodNs
+            }
+            val decision = pacer120.onVsyncTick(
+                vsyncNs = nowNs,
+                mode = FrameInterpolationMode.HZ_120,
+                displayRefreshHz = 120f,
+                isPlaying = true
+            )
+            if (decision.shouldRender) renderedCount++
+            if (decision.promoteQueuedFrame) promotions++
+            if (tick <= 12) sampleAlphas.add(decision.alpha)
+        }
+
+        // True hardware-locked 120 FPS: all 120 VSync ticks rendered cleanly across ~24 source frames!
+        assertEquals(120, renderedCount)
+        assertTrue("Expected ~24 source pair promotions, got $promotions", promotions in 22..25)
+        // Must contain true intermediate phases (not stuck at 0.0 or 1.0)
+        assertTrue(sampleAlphas.any { it in 0.15f..0.45f })
+        assertTrue(sampleAlphas.any { it in 0.55f..0.85f })
+
+        // 2. 90 Hz mode on a 120Hz panel -> fractional pacer delivers ~90 FPS evenly
+        val pacer90 = VSyncPhasePacer()
+        pacer90.setDeclaredSourceFps(24f, 1.0f)
+        pacer90.onSourceFrameArrived(0L, 0L, 24f)
+        pacer90.onSourceFrameArrived(srcPeriodNs, srcPeriodNs, 24f)
+        var next90 = srcPeriodNs * 2L
+        var rendered90 = 0
+        for (tick in 1..120) {
+            val nowNs = srcPeriodNs + tick * vsync120Ns
+            if (nowNs >= next90) {
+                pacer90.onSourceFrameArrived(next90, next90, 24f)
+                next90 += srcPeriodNs
+            }
+            val d = pacer90.onVsyncTick(nowNs, FrameInterpolationMode.HZ_90, displayRefreshHz = 120f, isPlaying = true)
+            if (d.shouldRender) rendered90++
+        }
+        assertTrue("Expected ~90 FPS paced on 120Hz panel, got $rendered90", rendered90 in 88..96)
+
+        // 3. 60 Hz mode on a 60Hz panel -> full 60 FPS lock
+        val pacer60 = VSyncPhasePacer()
+        pacer60.setDeclaredSourceFps(24f, 1.0f)
+        val vsync60Ns = 16_666_667L
+        pacer60.onSourceFrameArrived(0L, 0L, 24f)
+        pacer60.onSourceFrameArrived(srcPeriodNs, srcPeriodNs, 24f)
+        var next60 = srcPeriodNs * 2L
+        var rendered60 = 0
+        for (tick in 1..60) {
+            val nowNs = srcPeriodNs + tick * vsync60Ns
+            if (nowNs >= next60) {
+                pacer60.onSourceFrameArrived(next60, next60, 24f)
+                next60 += srcPeriodNs
+            }
+            val d = pacer60.onVsyncTick(nowNs, FrameInterpolationMode.HZ_60, displayRefreshHz = 60f, isPlaying = true)
+            if (d.shouldRender) rendered60++
+        }
+        assertEquals(60, rendered60)
+    }
+
+    @Test
+    fun vsyncPhasePacer_handlesPauseStillHoldExactMidSlicesAndAspectScaling() {
+        val pacer = VSyncPhasePacer()
+        pacer.onSourceFrameArrived(0L, 0L, 24f)
+        pacer.onSourceFrameArrived(41_666_667L, 41_666_667L, 24f)
+
+        // Pause -> first tick draws crisp real frame (alpha=1.0), subsequent ticks idle (0% wasted GPU!)
+        val pausedFirst = pacer.onVsyncTick(50_000_000L, FrameInterpolationMode.HZ_120, 120f, isPlaying = false)
+        assertTrue(pausedFirst.shouldRender)
+        assertTrue(pausedFirst.isStillHold)
+        assertEquals(1.0f, pausedFirst.alpha, 0.001f)
+
+        val pausedSecond = pacer.onVsyncTick(58_333_333L, FrameInterpolationMode.HZ_120, 120f, isPlaying = false)
+        assertFalse(pausedSecond.shouldRender)
+        assertTrue(pausedSecond.isStillHold)
+
+        // Settings tweak while paused wakes redraw cleanly once
+        pacer.requestRedraw()
+        val pausedTweak = pacer.onVsyncTick(66_666_666L, FrameInterpolationMode.HZ_120, 120f, isPlaying = false)
+        assertTrue(pausedTweak.shouldRender)
+
+        // Exact 1-mid (2x) and 2-mid (3x) phase quantization
+        assertEquals(0.0f, VSyncPhasePacer.quantizeExactMidPhase(0.20f, 2), 0.001f)
+        assertEquals(0.5f, VSyncPhasePacer.quantizeExactMidPhase(0.65f, 2), 0.001f)
+        assertEquals(0.0f, VSyncPhasePacer.quantizeExactMidPhase(0.15f, 3), 0.001f)
+        assertEquals(1f / 3f, VSyncPhasePacer.quantizeExactMidPhase(0.45f, 3), 0.001f)
+        assertEquals(2f / 3f, VSyncPhasePacer.quantizeExactMidPhase(0.85f, 3), 0.001f)
+
+        // Viewport aspect ratio scaling (21:9 cinema letterboxed cleanly on 16:9 screen in FIT, zoomed in FILL)
+        val (fitX, fitY) = VSyncPhasePacer.computeViewportScale(1920, 1080, 1920, 800, 1.0f, VideoAspectMode.FIT)
+        assertEquals(1.0f, fitX, 0.001f)
+        assertTrue(fitY in 0.72f..0.76f)
+
+        val (fillX, fillY) = VSyncPhasePacer.computeViewportScale(1920, 1080, 1920, 800, 1.0f, VideoAspectMode.FILL)
+        assertTrue(fillX in 1.33f..1.37f)
+        assertEquals(1.0f, fillY, 0.001f)
+
+        val (stretchX, stretchY) = VSyncPhasePacer.computeViewportScale(1920, 1080, 1920, 800, 1.0f, VideoAspectMode.STRETCH)
+        assertEquals(1.0f, stretchX, 0.001f)
+        assertEquals(1.0f, stretchY, 0.001f)
+    }
+
+    @Test
+    fun vsyncMemcShadersAndLiveSnapshot_verifyGlsl100ZeroExpAndFullMemcPipeline() {
+        val shaders = VSyncMemcShaders.allShadersForVerification()
+        assertEquals(7, shaders.size)
+        shaders.forEachIndexed { idx, src ->
+            assertTrue("Shader $idx must start with #version 100", src.startsWith("#version 100"))
+            assertFalse("Shader $idx must not use slow exp()", src.contains("exp("))
+        }
+
+        val coarse = VSyncMemcShaders.MEMC_COARSE_BLOCK_MATCH_FRAGMENT_SHADER
+        val fine = VSyncMemcShaders.MEMC_FINE_REFINE_FRAGMENT_SHADER
+        val present = VSyncMemcShaders.MEMC_VSYNC_PRESENT_FRAGMENT_SHADER
+
+        assertTrue(coarse.contains("blockSad5"))
+        assertTrue(coarse.contains("48.0"))
+        assertTrue(coarse.contains("diffSum > 2.35"))
+
+        assertTrue(fine.contains("refineTensorFlow"))
+        assertTrue(fine.contains("fbErrPx"))
+
+        assertTrue(present.contains("curvedAccel"))
+        assertTrue(present.contains("occMask"))
+        assertTrue(present.contains("reconstruct4kPattern"))
+        assertTrue(present.contains("cleanSignalGuard"))
+        assertTrue(present.contains("uBloomIntensity"))
+        assertTrue(present.contains("uFusedBlurIntensity"))
+
+        // Fuerza de interpolación MEMC presente en el shader y en el snapshot vivo
+        assertTrue(present.contains("uWarpStrength"))
+        assertTrue(present.contains("extractHighlight"))
+        assertTrue(present.contains("warpP"))
+        assertTrue(present.contains("warpC"))
+        assertFalse("El blur ya no debe muestrear uv sin deformar", present.contains("texture2D(uTexCurr, clamp(uv - blurVec"))
+        assertFalse("El bloom ya no debe muestrear uv sin deformar", present.contains("texture2D(uTexCurr, clamp(uv + vec2( bStep.x"))
+
+        // Atomic 0ms live snapshot carries frameInterpolation, aspectMode, and playbackSpeed
+        val cfg = VideoEnhancementConfig(
+            frameInterpolation = FrameInterpolationMode.HZ_120,
+            aspectMode = VideoAspectMode.FILL,
+            playbackSpeed = 1.25f,
+            dlss4kUpscale = true
+        )
+        LiveVideoEnhancementManager.syncFromConfig(cfg)
+        val snap = LiveVideoEnhancementManager.currentSnapshot()
+        assertEquals(FrameInterpolationMode.HZ_120, snap.frameInterpolation)
+        assertEquals(VideoAspectMode.FILL, snap.aspectMode)
+        assertEquals(1.25f, snap.playbackSpeed, 0.001f)
+        assertTrue(snap.dlss4kUpscale)
+        LiveVideoEnhancementManager.syncFromConfig(VideoEnhancementConfig())
+    }
+
+    @Test
+    fun panelClamp_120HzModeNeverExceedsRealPanelRefresh() {
+        // Panel de 60 Hz: pedir 120 Hz ya no se anuncia como 120 objetivo.
+        assertEquals(
+            60f,
+            VSyncPhasePacer.computeDesiredOutputHz(FrameInterpolationMode.HZ_120, 24f, 60f),
+            0.001f
+        )
+        assertEquals(
+            60f,
+            VSyncPhasePacer.computeDesiredOutputHz(FrameInterpolationMode.HZ_90, 24f, 60f),
+            0.001f
+        )
+        // Panel de 120 Hz: objetivo 120 honesto.
+        assertEquals(
+            120f,
+            VSyncPhasePacer.computeDesiredOutputHz(FrameInterpolationMode.HZ_120, 24f, 120f),
+            0.001f
+        )
+        // Panel de 90 Hz: 120 baja a 90 (escalón real del panel).
+        assertEquals(90f, VSyncPhasePacer.clampToSupportedHz(120f, 90f), 0.001f)
+        assertEquals(120f, VSyncPhasePacer.clampToSupportedHz(120f, 120f), 0.001f)
+        assertEquals(60f, VSyncPhasePacer.clampToSupportedHz(90f, 60f), 0.001f)
+        assertEquals(0f, VSyncPhasePacer.clampToSupportedHz(0f, 120f), 0.001f)
+
+        // Capacidad del panel = máximo de supportedModes, no el modo activo.
+        assertEquals(120f, VSyncPhasePacer.maxSupportedRefreshHz(listOf(60f, 90f, 120f, 60f)), 0.001f)
+        assertEquals(0f, VSyncPhasePacer.maxSupportedRefreshHz(emptyList<Float>()), 0.001f)
+
+        // UI/pacer/frame-rate comparten la misma escalera vía VideoEnhancementMath.
+        assertEquals(
+            60,
+            VideoEnhancementMath.effectiveHzOnPanel(24f, FrameInterpolationMode.HZ_120, 60f)
+        )
+        assertEquals(
+            120,
+            VideoEnhancementMath.effectiveHzOnPanel(24f, FrameInterpolationMode.HZ_120, 120f)
+        )
+        // 24p en modo 2x exacto pide 48 (no 120 forzado); en panel de 90 cabe entero.
+        assertEquals(
+            48,
+            VideoEnhancementMath.effectiveHzOnPanel(24f, FrameInterpolationMode.X2_ONE_MID, 90f)
+        )
+    }
+
+    @Test
+    fun liveTuning_interpolationStrengthNormalizesAndDefaults() {
+        val def = LiveEnhancementTuning()
+        assertEquals(1.0f, def.interpolationStrength, 0.001f)
+        assertTrue(def.isDefault)
+        assertEquals(
+            0f,
+            LiveEnhancementTuning(interpolationStrength = -0.5f).normalized().interpolationStrength,
+            0.001f
+        )
+        assertEquals(
+            LiveEnhancementTuning.MAX_INTERPOLATION_MULTIPLIER,
+            LiveEnhancementTuning(interpolationStrength = 9f).normalized().interpolationStrength,
+            0.001f
+        )
+        assertFalse(LiveEnhancementTuning(interpolationStrength = 0.4f).isDefault)
+    }
+}
