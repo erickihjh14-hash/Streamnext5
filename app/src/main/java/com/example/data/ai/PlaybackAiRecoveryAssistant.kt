@@ -147,6 +147,21 @@ class FirebasePlaybackAiRecoveryAssistant : PlaybackAiDiagnosisClient {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Firebase AI playback diagnosis failed", e)
+            val raw = (e.message ?: e.localizedMessage ?: "") + " " + (e.cause?.message ?: "")
+            val isAppCheckFailure = raw.contains("appcheck", ignoreCase = true) ||
+                raw.contains("app check", ignoreCase = true) ||
+                raw.contains("token is invalid", ignoreCase = true) ||
+                raw.contains("UNAUTHENTICATED", ignoreCase = true)
+            if (isAppCheckFailure) {
+                // La IA es un extra opcional: si App Check no está aprovisionado en esta
+                // compilación, se degrada con un aviso claro en vez del error crudo de
+                // Firebase, y la reproducción sigue con los servidores automáticos.
+                throw PlaybackAiUnavailableException(
+                    "El asistente IA no está disponible en esta compilación (falta App Check). " +
+                        "No afecta la reproducción: la app sigue probando servidores automáticamente.",
+                    e
+                )
+            }
             throw e
         }
     }
@@ -279,6 +294,12 @@ class FirebasePlaybackAiRecoveryAssistant : PlaybackAiDiagnosisClient {
 }
 
 class PlaybackAiTimeoutException(
+    message: String,
+    cause: Throwable? = null
+) : RuntimeException(message, cause)
+
+/** IA no aprovisionada (App Check): degradación amable, nunca bloquea la reproducción. */
+class PlaybackAiUnavailableException(
     message: String,
     cause: Throwable? = null
 ) : RuntimeException(message, cause)

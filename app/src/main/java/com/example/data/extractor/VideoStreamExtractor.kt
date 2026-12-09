@@ -2830,39 +2830,51 @@ class VideoStreamExtractor(
                     }
                 }
             }
-            if (!foundUqload && !pageUrl.contains("/embed-")) {
+            if (!foundUqload) {
                 val cleanLink = pageUrl.substringBefore("?").substringBefore("#").trimEnd('/')
-                val fileCode = if (cleanLink.contains("/e/")) cleanLink.substringAfter("/e/").substringBefore("/")
-                else cleanLink.substringAfterLast("/")
+                // Formas reales: /e/CODE, /embed-CODE.html, /CODE, /download/CODE
+                val lastSegment = cleanLink.substringAfterLast("/")
+                    .substringBefore(".html").substringBefore(".htm")
+                    .removePrefix("embed-").removePrefix("e-")
+                val fileCode = if (cleanLink.contains("/e/")) {
+                    cleanLink.substringAfter("/e/").substringBefore("/").substringBefore(".html")
+                } else {
+                    lastSegment
+                }
                 if (fileCode.isNotBlank()) {
-                    val dlHtml = runCatching {
-                        fetcher.postForm(
-                            url = "$origin/dl",
-                            formParams = mapOf(
-                                "op" to "embed",
-                                "file_code" to fileCode,
-                                "auto" to "1",
-                                "referer" to (refererUrl.ifBlank { "$origin/" })
-                            ),
-                            useDesktopMode = useDesktopMode,
-                            referer = refererUrl.ifBlank { "$origin/" }
-                        )
-                    }.getOrDefault("")
-                    (listOf(dlHtml) + extractUnpackedJsPayloads(dlHtml)).forEach { unpacked ->
-                        (JS_FILE_PROP_REGEX.find(unpacked)?.groupValues?.get(1)
-                            ?: UQLOAD_SOURCES_REGEX.find(unpacked)?.groupValues?.get(1))?.let { src ->
-                            val resolved = resolveRelative(pageUrl, src)
-                            if (resolved.startsWith("http") && seen.add(resolved)) {
-                                out.add(
-                                    ExtractedStream(
-                                        label = "Uqload · $labelPrefix",
-                                        url = resolved,
-                                        isDirectMedia = true,
-                                        refererUrl = origin,
-                                        originUrl = origin,
-                                        userAgent = DefaultWebPageFetcher.DESKTOP_UA
+                    // op=embed primero; si no devuelve fuente, op=download (espejos .vc/.to lo exigen a veces)
+                    for (op in listOf("embed", "download")) {
+                        if (foundUqload) break
+                        val dlHtml = runCatching {
+                            fetcher.postForm(
+                                url = "$origin/dl",
+                                formParams = mapOf(
+                                    "op" to op,
+                                    "file_code" to fileCode,
+                                    "auto" to "1",
+                                    "referer" to (refererUrl.ifBlank { "$origin/" })
+                                ),
+                                useDesktopMode = useDesktopMode,
+                                referer = refererUrl.ifBlank { "$origin/" }
+                            )
+                        }.getOrDefault("")
+                        (listOf(dlHtml) + extractUnpackedJsPayloads(dlHtml)).forEach { unpacked ->
+                            (JS_FILE_PROP_REGEX.find(unpacked)?.groupValues?.get(1)
+                                ?: UQLOAD_SOURCES_REGEX.find(unpacked)?.groupValues?.get(1))?.let { src ->
+                                val resolved = resolveRelative(pageUrl, src)
+                                if (resolved.startsWith("http") && seen.add(resolved)) {
+                                    foundUqload = true
+                                    out.add(
+                                        ExtractedStream(
+                                            label = "Uqload · $labelPrefix",
+                                            url = resolved,
+                                            isDirectMedia = true,
+                                            refererUrl = origin,
+                                            originUrl = origin,
+                                            userAgent = DefaultWebPageFetcher.DESKTOP_UA
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                     }

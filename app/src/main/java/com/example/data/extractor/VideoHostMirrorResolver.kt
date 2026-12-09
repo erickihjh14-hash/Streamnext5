@@ -113,7 +113,7 @@ object VideoHostMirrorResolver {
         HostMirrorFamily(
             familyName = "Uqload",
             matchTokens = listOf("uqload"),
-            mirrorHosts = listOf("uqload.net", "uqload.cx", "uqload.to", "uqload.ws")
+            mirrorHosts = listOf("uqload.net", "uqload.cx", "uqload.to", "uqload.ws", "uqload.vc", "uqload.io", "uqload.cc")
         )
     )
 

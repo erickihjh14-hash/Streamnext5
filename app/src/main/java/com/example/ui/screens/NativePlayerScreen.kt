@@ -328,6 +328,7 @@ fun NativePlayerScreen(
     var userSeekedNearEnd by remember(episodeSessionKey) { mutableStateOf(false) }
     var engineMode by remember(episodeSessionKey) { mutableStateOf(PlaybackEngineMode.AUTO_CASCADE) }
     var hasEscalatedToDeepNative by remember(episodeSessionKey) { mutableStateOf(false) }
+    var autoRetryRounds by remember(episodeSessionKey) { mutableIntStateOf(0) }
     var showEngineOverlay by remember(episodeSessionKey) { mutableStateOf(false) }
     var isTestingServers by remember(episodeSessionKey) { mutableStateOf(false) }
     var serverDiagnostics by remember(episodeSessionKey) { mutableStateOf<Map<String, StreamDiagnosticResult>>(emptyMap()) }
@@ -979,6 +980,7 @@ fun NativePlayerScreen(
         failedDirectUrls = failedDirectUrls - chosen.url
         discardedStreamReasons = discardedStreamReasons - chosen.url
         demotedToEmbedUrls = demotedToEmbedUrls - chosen.url
+        autoRetryRounds = 0
         hasEscalatedToDeepNative = false
         forcedMimeType = null
         triedMimeTypes = emptySet()
@@ -1009,6 +1011,48 @@ fun NativePlayerScreen(
         selectedStreamIndex = safeIdx
         webViewReloadNonce++
         isBuffering = true
+    }
+
+    /**
+     * Rondas extra automáticas al agotar los servidores sin respuesta: los embeds que
+     * fallaron una vez por timeout/intersticial suelen funcionar al reintentarlos con
+     * el otro User-Agent (desktop↔móvil) y en modo profundo, así que antes de mostrar
+     * el error terminal se dan hasta 2 rondas completas más por otros servidores.
+     * Los directos que ya fallaron duro se quedan fuera (no se reintentan enlaces muertos).
+     * Devuelve true si la reproducción continúa con otro servidor.
+     */
+    fun tryAutoRetryRound(resumeClockSuffix: String): Boolean {
+        if (session.isOfflinePlayback || autoRetryRounds >= 2 || session.streams.size < 2) return false
+        val directUrls = session.streams.filter { it.isDirectMedia }.map { it.url }.toSet()
+        failedDirectUrls = failedDirectUrls.intersect(directUrls)
+        capturedFallbackUrls = emptyList()
+        val ordered = session.streams.indices
+            .filter { idx -> idx != selectedStreamIndex && session.streams[idx].url !in failedDirectUrls }
+            .sortedWith(
+                compareByDescending<Int> {
+                    NativeMediaIntegrityGuard.classifyStreamLanguage(session.streams[it]).rank
+                }.thenBy { kotlin.math.abs(it - selectedStreamIndex) }
+            )
+        if (ordered.isEmpty()) return false
+        val pick = ordered.getOrNull(autoRetryRounds.coerceAtMost(ordered.lastIndex)) ?: return false
+        autoRetryRounds += 1
+        attemptedStreamIndices = setOf(pick)
+        selectedStreamIndex = pick
+        deepNativeAlternateUa = !deepNativeAlternateUa
+        hasRetriedUserEmbedDeepNative = false
+        forcedMimeType = null
+        triedMimeTypes = emptySet()
+        headerVariant = 0
+        useHttp1ForStream = false
+        recoveryAttemptsForUrl = 0
+        isCurrentUrlReady = false
+        capturedDirectUrl = null
+        playerError = null
+        isBuffering = true
+        val roundLabel = if (autoRetryRounds >= 2) "Nivel 3 · " else ""
+        liveRecoveryMessage = "${roundLabel}Reintentando otros servidores (ronda $autoRetryRounds)..."
+        webViewReloadNonce++
+        return true
     }
 
     fun advanceToNextServer(failedUrl: String?, errorReason: String, preservePositionMs: Long = -1L) {
@@ -1135,6 +1179,8 @@ fun NativePlayerScreen(
                         liveRecoveryMessage = "Nivel 3 · Extractor Nativo Profundo analizando ${currentStream.label}..."
                         isBuffering = true
                         playerError = null
+                    } else if (tryAutoRetryRound(resumeClockSuffix)) {
+                        // Continúa en ronda extra con otro servidor / otro UA.
                     } else {
                         liveRecoveryMessage = null
                         isBuffering = false
@@ -1161,6 +1207,8 @@ fun NativePlayerScreen(
                 liveRecoveryMessage = "Nivel 3 · Extractor Nativo Profundo analizando ${currentStream.label}..."
                 isBuffering = true
                 playerError = null
+            } else if (tryAutoRetryRound(resumeClockSuffix)) {
+                // Continúa en ronda extra con otro servidor / otro UA.
             } else {
                 liveRecoveryMessage = null
                 isBuffering = false
@@ -2139,6 +2187,7 @@ fun NativePlayerScreen(
                         override fun onIsPlayingChanged(playing: Boolean) {
                             isPlaying = playing
                             if (playing) {
+                                autoRetryRounds = 0
                                 isCurrentUrlReady = true
                                 isCurrentUrlReadyForPromotion = true
                                 liveRecoveryMessage = null

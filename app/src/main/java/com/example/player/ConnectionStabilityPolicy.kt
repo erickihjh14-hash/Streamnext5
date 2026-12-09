@@ -55,10 +55,14 @@ object ConnectionStabilityPolicy {
     }
 
     fun computeEmbedSnifferWait(isLowEnd: Boolean): SmartWaitBudget {
+        // Intersticiales tipo Uqload/Streamtape tardan 10-25 s en soltar el video real:
+        // 9 s cortaba justo antes de que apareciera. Se da más margen solo mientras
+        // la página muestra actividad (las extensiones del sniffer premian actividad);
+        // una página muerta sigue agotando el base y saltando al siguiente servidor.
         return SmartWaitBudget(
-            baseWaitMs = if (isLowEnd) 12_000L else 9_000L,
-            extensionOnActivityMs = 4_000L,
-            maxExtensions = 2
+            baseWaitMs = if (isLowEnd) 16_000L else 13_000L,
+            extensionOnActivityMs = 5_000L,
+            maxExtensions = 3
         )
     }
 

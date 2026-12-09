@@ -40,9 +40,9 @@ class ConnectionStabilityPolicyTest {
         val standard = ConnectionStabilityPolicy.computeEmbedSnifferWait(isLowEnd = false)
         val lowEnd = ConnectionStabilityPolicy.computeEmbedSnifferWait(isLowEnd = true)
 
-        assertEquals(9_000L, standard.baseWaitMs)
+        assertEquals(13_000L, standard.baseWaitMs)
         assertTrue(standard.maxTotalWaitMs >= 15_000L)
-        assertEquals(12_000L, lowEnd.baseWaitMs)
+        assertEquals(16_000L, lowEnd.baseWaitMs)
         assertTrue(lowEnd.maxTotalWaitMs >= 18_000L)
     }
 

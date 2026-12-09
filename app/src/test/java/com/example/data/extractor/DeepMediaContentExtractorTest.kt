@@ -85,6 +85,25 @@ class DeepMediaContentExtractorTest {
     }
 
     @Test
+    fun uqloadVc_incluyeEspejosYSabeQueEsHostConocido() {
+        val url = "https://uqload.vc/e/abc123XYZ9"
+        assertTrue(VideoHostMirrorResolver.isKnownVideoEmbedHost(url))
+        val mirrors = VideoHostMirrorResolver.buildMirrorUrls(url, maxMirrors = 6)
+        assertTrue(mirrors.any { it.contains("uqload.net") })
+        assertTrue(mirrors.none { it.contains("uqload.vc/") })
+    }
+
+    @Test
+    fun presupuestoSniffer_alcanzaIntersticialesLentos() {
+        val standard = com.example.player.ConnectionStabilityPolicy.computeEmbedSnifferWait(isLowEnd = false)
+        val lowEnd = com.example.player.ConnectionStabilityPolicy.computeEmbedSnifferWait(isLowEnd = true)
+        assertTrue(standard.baseWaitMs >= 12_000L)
+        assertTrue(standard.maxTotalWaitMs >= 25_000L)
+        assertTrue(lowEnd.baseWaitMs >= 15_000L)
+        assertTrue(lowEnd.maxTotalWaitMs >= 28_000L)
+    }
+
+    @Test
     fun dispatch_porHost_youtubeNoDirecto_demaisDirectos() {
         val yt = DeepMediaContentExtractor.extractDeepStreams("", "https://www.youtube.com/embed/dQw4w9WgXcQ")
         assertEquals(1, yt.size)
