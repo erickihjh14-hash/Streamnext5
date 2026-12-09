@@ -36,6 +36,42 @@ class ConnectionStabilityPolicyTest {
     }
 
     @Test
+    fun playbackBufferPolicy_wideBufferFastStart_turboBigger_saverAndPressureSmaller() {
+        val normal = PlaybackBufferPolicy.compute(
+            isLowEnd = false, underMemoryPressure = false, isDataSaving = false, isTurbo = false
+        )
+        // Arranque rápido pero techo amplio: absorbe baches de red sin pausar.
+        assertEquals(2_000, normal.bufferForPlaybackMs)
+        assertTrue("max buffer >= 120s", normal.maxBufferMs >= 120_000)
+        assertTrue("target >= 32MB", normal.targetBufferBytes >= 32 * 1024 * 1024)
+        assertTrue(normal.maxBufferMs > normal.minBufferMs)
+
+        val turbo = PlaybackBufferPolicy.compute(
+            isLowEnd = false, underMemoryPressure = false, isDataSaving = false, isTurbo = true
+        )
+        assertTrue(turbo.maxBufferMs > normal.maxBufferMs)
+        assertTrue(turbo.targetBufferBytes > normal.targetBufferBytes)
+
+        val saver = PlaybackBufferPolicy.compute(
+            isLowEnd = false, underMemoryPressure = false, isDataSaving = true, isTurbo = false
+        )
+        assertTrue(saver.maxBufferMs < normal.maxBufferMs)
+        assertTrue(saver.targetBufferBytes < normal.targetBufferBytes)
+
+        val pressure = PlaybackBufferPolicy.compute(
+            isLowEnd = false, underMemoryPressure = true, isDataSaving = false, isTurbo = true
+        )
+        assertTrue(pressure.maxBufferMs <= 60_000)
+        assertTrue(pressure.targetBufferBytes <= 16 * 1024 * 1024)
+
+        val lowEnd = PlaybackBufferPolicy.compute(
+            isLowEnd = true, underMemoryPressure = false, isDataSaving = false, isTurbo = true
+        )
+        assertTrue(lowEnd.maxBufferMs in 60_000..120_000)
+        assertTrue(lowEnd.bufferForPlaybackMs >= normal.bufferForPlaybackMs)
+    }
+
+    @Test
     fun embedSnifferWait_gives9To12SecondsBasePlusProgressExtensions() {
         val standard = ConnectionStabilityPolicy.computeEmbedSnifferWait(isLowEnd = false)
         val lowEnd = ConnectionStabilityPolicy.computeEmbedSnifferWait(isLowEnd = true)

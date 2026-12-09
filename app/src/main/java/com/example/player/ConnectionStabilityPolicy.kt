@@ -18,6 +18,57 @@ enum class ServerConnectionPhase(
     PLAYING("Reproduciendo", true)
 }
 
+/**
+ * Presupuesto de búfer de ExoPlayer (valores puros, testeables).
+ *
+ * Diagnóstico del problema "se pausa y tarda en conectar a otro servidor": el búfer
+ * era de máx. 15 s / 16 MB, así que cualquier bajada de red lo vaciaba en segundos y
+ * ExoPlayer se quedaba sin datos (pausa) hasta que el watchdog cambiaba de servidor.
+ * Ahora: arranque rápido (bufferForPlayback corto) pero techo amplio en tiempo y
+ * bytes, para absorber baches de red largos sin pausar. El modo Turbo (no low-end)
+ * precarga aún más; Ahorro de datos lo recorta; bajo presión de memoria se reduce.
+ */
+@Immutable
+data class LoadControlSpec(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val targetBufferBytes: Int,
+    val backBufferMs: Int = 10_000
+)
+
+object PlaybackBufferPolicy {
+    fun compute(
+        isLowEnd: Boolean,
+        underMemoryPressure: Boolean,
+        isDataSaving: Boolean,
+        isTurbo: Boolean
+    ): LoadControlSpec {
+        val maxMs = when {
+            underMemoryPressure -> 60_000
+            isDataSaving -> 60_000
+            isLowEnd -> 90_000
+            isTurbo -> 240_000
+            else -> 180_000
+        }
+        val targetBytes = when {
+            underMemoryPressure -> 16 * 1024 * 1024
+            isDataSaving -> 24 * 1024 * 1024
+            isLowEnd -> 24 * 1024 * 1024
+            isTurbo -> 64 * 1024 * 1024
+            else -> 48 * 1024 * 1024
+        }
+        return LoadControlSpec(
+            minBufferMs = if (isLowEnd) 8_000 else 12_000,
+            maxBufferMs = maxMs,
+            bufferForPlaybackMs = if (isLowEnd) 2_500 else 2_000,
+            bufferForPlaybackAfterRebufferMs = if (isLowEnd) 8_000 else 6_000,
+            targetBufferBytes = targetBytes
+        )
+    }
+}
+
 @Immutable
 data class SmartWaitBudget(
     val baseWaitMs: Long,

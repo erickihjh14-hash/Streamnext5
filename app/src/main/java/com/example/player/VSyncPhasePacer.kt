@@ -131,7 +131,9 @@ class VSyncPhasePacer {
 
         if (rawDeltaNs > 0.0) {
             val snapped = snapNearCanonicalPeriod(rawDeltaNs, speed)
-            smoothedSourcePeriodNs = (smoothedSourcePeriodNs * 0.82 + snapped * 0.18)
+            // EMA rápida (0.70/0.30): bloquea cadencias nuevas/VFR en 2-3 frames
+            // en vez de 5-6, reduciendo el judder por deriva de fase.
+            smoothedSourcePeriodNs = (smoothedSourcePeriodNs * 0.70 + snapped * 0.30)
                 .coerceIn(MIN_SOURCE_PERIOD_NS, MAX_SOURCE_PERIOD_NS)
         } else if (declaredSourceFps in 10f..120f && lastSourceArrivalNs == 0L) {
             setDeclaredSourceFps(declaredSourceFps, speed)
@@ -221,7 +223,9 @@ class VSyncPhasePacer {
         if (phase >= 0.995 && hasQueuedNext) {
             promoteNow = true
             hasQueuedNext = false
-            phase = (phase - 1.0).coerceIn(0.0, 0.45)
+            // Conservar más deuda de fase (0.65 vs 0.45): descartarla causaba un
+            // frame repetido y un mini-tirón en cada par fuente.
+            phase = (phase - 1.0).coerceIn(0.0, 0.65)
         } else if (phase > 1.0) {
             // Next decoded frame slightly late: hold cleanly at 1.0 without jumping backwards
             phase = 1.0
@@ -368,7 +372,7 @@ class VSyncPhasePacer {
             // vez entre speed arruinaba el snap a fps canónicos con speed != 1.
             val rawFps = 1_000_000_000.0 / rawPeriodNs
             for (canon in CANONICAL_FPS) {
-                if (abs(rawFps - canon) <= canon * 0.025) {
+                if (abs(rawFps - canon) <= canon * 0.04) {
                     return 1_000_000_000.0 / (canon * speed)
                 }
             }

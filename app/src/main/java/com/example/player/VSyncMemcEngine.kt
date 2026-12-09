@@ -969,8 +969,16 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(prog.uniform("uHasPair"), if (useAlignedPair) 1.0f else 0.0f)
         GLES20.glUniform1f(prog.uniform("uHasPrevFlow"), if (useAlignedPair && presentPairSeq >= 1) 1.0f else 0.0f)
         // El alpha que llega ya es el del motor (anclado a la entrega), así que
-        // corresponde siempre al par que se está sintetizando.
-        GLES20.glUniform1f(prog.uniform("uAlpha"), alpha.coerceIn(0.0f, 1.0f))
+        // corresponde siempre al par que se está sintetizando. En modos EXACTOS
+        // (2x/3x) se cuantiza a rebanadas equidistantes: el alpha continuo del
+        // motor caía en instantes arbitrarios del intervalo (0, 0.42, 0.83…)
+        // y el movimiento se sentía a tirones en vez de pasos parejos.
+        val shapedAlpha = when (snap.frameInterpolation.exactMidFrames) {
+            1 -> VSyncPhasePacer.quantizeExactMidPhase(alpha.coerceIn(0.0f, 1.0f), 2)
+            2 -> VSyncPhasePacer.quantizeExactMidPhase(alpha.coerceIn(0.0f, 1.0f), 3)
+            else -> alpha.coerceIn(0.0f, 1.0f)
+        }
+        GLES20.glUniform1f(prog.uniform("uAlpha"), shapedAlpha)
         GLES20.glUniform1f(prog.uniform("uInterpMethod"), snap.interpolationMethod.shaderId)
 
         val tuning = snap.tuning.normalized()

@@ -198,6 +198,7 @@ import com.example.player.BloomMode
 import com.example.player.CascadeTier
 import com.example.player.ColorToneManager
 import com.example.player.ConnectionStabilityPolicy
+import com.example.player.PlaybackBufferPolicy
 import com.example.player.ContentVisualProfile
 import com.example.player.DebandMode
 import com.example.player.DeblockMode
@@ -1400,6 +1401,123 @@ fun NativePlayerScreen(
         }
     }
 
+    // Vigilante de PAUSA a mitad de reproducción: el watchdog de arriba solo cubre el
+    // arranque (!isCurrentUrlReady). Si tras estar reproduciendo el búfer se vacía y
+    // ExoPlayer se queda esperando más de ~8 s sin recibir datos nuevos, este bloque
+    // escala (proxy -> HTTP/1.1 -> siguiente servidor) conservando la posición,
+    // en vez de dejar la pausa muerta hasta que algo falle por timeout.
+    LaunchedEffect(
+        session.isOfflinePlayback,
+        capturedDirectUrl,
+        selectedStreamIndex,
+        useLocalProxyForExo,
+        useHttp1ForStream,
+        isServerPinned,
+        isDeviceOnline
+    ) {
+        val stallTargetUrl = capturedDirectUrl
+        if (session.isOfflinePlayback || !isDeviceOnline || stallTargetUrl == null || isServerPinned) return@LaunchedEffect
+        var stallTicks = 0
+        var lastBufferedPosMs = -1L
+        var lastTotalBufferedMs = -1L
+        while (true) {
+            delay(1_000L)
+            if (capturedDirectUrl != stallTargetUrl || !isDeviceOnline || playerError != null) return@LaunchedEffect
+            // Solo actuar si el video YA había arrancado (ready) y ahora está bufferando.
+            if (!isBuffering || !isCurrentUrlReady) {
+                stallTicks = 0
+                lastBufferedPosMs = -1L
+                lastTotalBufferedMs = -1L
+                continue
+            }
+            val player = activeExoPlayer ?: continue
+            val bufferedPos = runCatching { player.bufferedPosition }.getOrDefault(-1L)
+            val totalBuffered = runCatching { player.totalBufferedDuration }.getOrDefault(-1L)
+            val aheadMs = if (bufferedPos >= 0L) (bufferedPos - player.currentPosition).coerceAtLeast(0L) else 0L
+            val madeProgress = (lastBufferedPosMs >= 0L && bufferedPos > lastBufferedPosMs + 250L) ||
+                (lastTotalBufferedMs >= 0L && totalBuffered > lastTotalBufferedMs + 250L)
+            lastBufferedPosMs = bufferedPos
+            lastTotalBufferedMs = totalBuffered
+            if (madeProgress) {
+                stallTicks = 0
+                continue
+            }
+            stallTicks++
+            // 8 s sin progreso real de datos con el búfer ya casi vacío = pausa muerta.
+            if (stallTicks >= 8 && aheadMs < 3_000L) {
+                val savedPos = runCatching { player.currentPosition }.getOrDefault(0L)
+                when {
+                    !useLocalProxyForExo && PlaybackCascadeEngine.shouldEscalateDirectToProxy(
+                        mode = engineMode,
+                        currentlyUsingProxy = useLocalProxyForExo,
+                        isOffline = session.isOfflinePlayback,
+                        httpCode = 0,
+                        isTerminalNotFound = false
+                    ) -> {
+                        liveRecoveryMessage = "La reproducción se pausó · reintentando vía Proxy Local..."
+                        useLocalProxyForExo = true
+                        recoveryAttemptsForUrl = 0
+                    }
+                    !useHttp1ForStream -> {
+                        liveRecoveryMessage = "La reproducción se pausó · reconectando..."
+                        com.example.data.extractor.ResilientDns.clearCache()
+                        DefaultWebPageFetcher.evictStreamingConnections()
+                        useHttp1ForStream = true
+                        recoveryAttemptsForUrl += 1
+                    }
+                    else -> {
+                        advanceToNextServer(
+                            failedUrl = stallTargetUrl,
+                            errorReason = "La reproducción se pausó y el servidor ${currentStream.label} dejó de enviar datos.",
+                            preservePositionMs = savedPos
+                        )
+                    }
+                }
+                return@LaunchedEffect
+            }
+        }
+    }
+
+    // Resolución anticipada del SIGUIENTE servidor mientras se reproduce: si el actual
+    // se pausa algún día, el failover encuentra el directo ya resuelto en caché en vez
+    // de esperar otros 10-20 s. Solo extrae páginas HTML del embed (no descarga video)
+    // y solo con red no medida / Turbo (respeta Ahorro de datos).
+    LaunchedEffect(session.detailUrl, selectedStreamIndex, isCurrentUrlReady) {
+        if (session.isOfflinePlayback || !isCurrentUrlReady || session.streams.size < 2 || !isDeviceOnline) {
+            return@LaunchedEffect
+        }
+        val allowPrefetch = com.example.core.AppNetworkOptimizer
+            .currentPolicy(context, perfProfile).allowBackgroundPrefetch
+        if (!allowPrefetch) return@LaunchedEffect
+        delay(5_000L)
+        if (!isCurrentUrlReady || capturedDirectUrl == null) return@LaunchedEffect
+        val fetcher = DefaultWebPageFetcher(context.applicationContext)
+        val extractor = VideoStreamExtractor(fetcher)
+        val nextCandidates = session.streams.indices
+            .filter { idx -> idx != selectedStreamIndex && !session.streams[idx].isDirectMedia }
+            .sortedByDescending { idx ->
+                NativeMediaIntegrityGuard.classifyStreamLanguage(session.streams[idx]).rank
+            }
+            .take(2)
+        for (idx in nextCandidates) {
+            val candidate = session.streams[idx]
+            if (ResolvedStreamCache.get(candidate.url).isNotEmpty()) continue
+            val resolved = runCatching {
+                extractor.resolveSingleEmbedOption(
+                    embedUrl = candidate.url,
+                    refererUrl = candidate.refererUrl.ifBlank { session.detailUrl },
+                    labelPrefix = candidate.label,
+                    useDesktopMode = true,
+                    rootPageUrl = session.detailUrl
+                )
+            }.getOrDefault(emptyList())
+            val directOnly = resolved.filter { it.isDirectMedia && it.url.startsWith("http", ignoreCase = true) }
+            if (directOnly.isNotEmpty()) {
+                ResolvedStreamCache.put(candidate.url, directOnly)
+            }
+        }
+    }
+
     // Auto-hide controls after 5s of uninterrupted playback when settings/server/episodes/quick-tracks sheets are closed
     LaunchedEffect(
         controlsVisible,
@@ -2033,24 +2151,27 @@ fun NativePlayerScreen(
                         isSystemLowMemory = isSystemLowMem,
                         scaleFactor = (scaleFactor * fastStartupFactor).coerceAtLeast(0.35f)
                     )
-                    val effectivePlaybackBufferMs = VideoEnhancementMath.computeInterpolationBufferForPlaybackMs(
-                        mode = enhancementConfig.frameInterpolation,
-                        baseBufferMs = adaptiveBuffer.bufferForPlaybackMs
+                    // BÚFER AMPLIO con arranque rápido (PlaybackBufferPolicy):
+                    // el búfer anterior (máx. 15 s / 16 MB) se vaciaba con cualquier
+                    // bajada de red y causaba la pausa + reconexión lenta a otro
+                    // servidor. Ahora bufferForPlayback sigue siendo corto (primer
+                    // frame rápido) pero el techo en tiempo/bytes absorbe baches
+                    // largos de red sin pausar. Turbo precarga más; Ahorro recorta.
+                    val bufferSpec = PlaybackBufferPolicy.compute(
+                        isLowEnd = perfProfile.isLowEnd,
+                        underMemoryPressure = adaptiveBuffer.underMemoryPressure,
+                        isDataSaving = netPolicy.isDataSavingActive,
+                        isTurbo = netPolicy.mode == com.example.core.NetworkDataMode.TURBO
                     )
-                    // Buffer de arranque rápido y predecible: nada de multiplicar
-                    // por 2/4 el buffer de reproducción (eso retrasaba el primer
-                    // frame y causaba rebuffers). Valores cortos y estables.
                     val loadControl = DefaultLoadControl.Builder()
                         .setBufferDurationsMs(
-                            3_000,
-                            if (perfProfile.isLowEnd) 10_000 else 15_000,
-                            effectivePlaybackBufferMs.coerceIn(600, 1_000),
-                            2_000
+                            bufferSpec.minBufferMs,
+                            bufferSpec.maxBufferMs,
+                            bufferSpec.bufferForPlaybackMs,
+                            bufferSpec.bufferForPlaybackAfterRebufferMs
                         )
-                        .setBackBuffer(5_000, true)
-                        .setTargetBufferBytes(
-                            if (perfProfile.isLowEnd) 8 * 1024 * 1024 else 16 * 1024 * 1024
-                        )
+                        .setBackBuffer(bufferSpec.backBufferMs, true)
+                        .setTargetBufferBytes(bufferSpec.targetBufferBytes)
                         .setPrioritizeTimeOverSizeThresholds(true)
                         .build()
 
