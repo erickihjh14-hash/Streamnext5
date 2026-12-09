@@ -366,7 +366,7 @@ fun HistoryScreen(
                                             testTag = "history_section_series"
                                         )
                                     }
-                                    itemsIndexed(seriesEntries, key = { idx, it -> "ser_${idx}_${it.id}" }) { _, entry ->
+                                    itemsIndexed(seriesEntries, key = { idx, it -> "ser_${it.id}" }) { _, entry ->
                                         HistoryItemCard(
                                             entry = entry,
                                             onOpen = { onOpenHistoryItem(entry) },
@@ -382,7 +382,7 @@ fun HistoryScreen(
                                             testTag = "history_section_movies"
                                         )
                                     }
-                                    itemsIndexed(movieEntries, key = { idx, it -> "mov_${idx}_${it.id}" }) { _, entry ->
+                                    itemsIndexed(movieEntries, key = { idx, it -> "mov_${it.id}" }) { _, entry ->
                                         HistoryItemCard(
                                             entry = entry,
                                             onOpen = { onOpenHistoryItem(entry) },
@@ -401,7 +401,7 @@ fun HistoryScreen(
                                         testTag = "history_section_other"
                                     )
                                 }
-                                itemsIndexed(otherEntries, key = { idx, it -> "oth_${idx}_${it.id}" }) { _, entry ->
+                                itemsIndexed(otherEntries, key = { idx, it -> "oth_${it.id}" }) { _, entry ->
                                     HistoryItemCard(
                                         entry = entry,
                                         onOpen = { onOpenHistoryItem(entry) },
@@ -410,7 +410,7 @@ fun HistoryScreen(
                                 }
                             }
                         } else {
-                            itemsIndexed(filtered, key = { idx, it -> "hist_all_${idx}_${it.id}" }) { _, entry ->
+                            itemsIndexed(filtered, key = { idx, it -> "hist_all_${it.id}" }) { _, entry ->
                                 HistoryItemCard(
                                     entry = entry,
                                     onOpen = { onOpenHistoryItem(entry) },

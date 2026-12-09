@@ -890,7 +890,7 @@ fun MediaDetailScreen(
 
                         itemsIndexed(
                             items = visibleEpisodes,
-                            key = { idx, ep -> "${ep.seasonNumber}_${ep.episodeNumber}_${idx}_${ep.detailUrl}_${ep.directStreamUrl}" }
+                            key = { idx, ep -> "${ep.seasonNumber}_${ep.episodeNumber}_${ep.detailUrl}_${ep.directStreamUrl}" }
                         ) { _, ep ->
                             var epFocused by remember { mutableStateOf(false) }
                             val epDlId = remember(item.detailUrl, ep.seasonNumber, ep.episodeNumber) {

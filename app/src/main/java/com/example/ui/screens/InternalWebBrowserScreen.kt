@@ -1044,7 +1044,7 @@ fun InternalWebBrowserScreen(
                             modifier = Modifier.height(420.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            itemsIndexed(rows, key = { idx, r -> "bext_${idx}_${r.firstOrNull()?.detailUrl.orEmpty()}" }) { _, rowItems ->
+                            itemsIndexed(rows, key = { idx, r -> "bext_${r.firstOrNull()?.detailUrl.orEmpty()}" }) { _, rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)

@@ -537,7 +537,7 @@ fun HomeScreen(
                             val historySlice = historyItems.take(12)
                             itemsIndexed(
                                 items = historySlice,
-                                key = { idx, h -> "hist_${idx}_${h.id}_${h.detailUrl}" },
+                                key = { idx, h -> "hist_${h.id}_${h.detailUrl}" },
                                 contentType = { _, _ -> "history_tile" }
                             ) { _, entry ->
                                 HistoryPosterTile(
@@ -566,7 +566,7 @@ fun HomeScreen(
                             val bookmarkSlice = bookmarks.take(12)
                             itemsIndexed(
                                 items = bookmarkSlice,
-                                key = { idx, bm -> "bm_${idx}_${bm.id}" },
+                                key = { idx, bm -> "bm_${bm.id}" },
                                 contentType = { _, _ -> "bookmark_tile" }
                             ) { _, bm ->
                                 BookmarkPosterTile(
@@ -654,7 +654,7 @@ fun HomeScreen(
                         } else {
                             itemsIndexed(
                                 items = activeRows,
-                                key = { rowIdx, row -> "grid_${typeFilter.name}_${rowIdx}_${row.firstOrNull()?.id.orEmpty()}" },
+                                key = { rowIdx, row -> "grid_${typeFilter.name}_${row.firstOrNull()?.id.orEmpty()}" },
                                 contentType = { _, _ -> "grid_row" }
                             ) { _, rowItems ->
                                 Row(
@@ -695,7 +695,7 @@ fun HomeScreen(
                                     ) {
                                         itemsIndexed(
                                             items = moviesPreview,
-                                            key = { idx, item -> "mov_${idx}_${item.sourceId}_${item.id}_${item.detailUrl}" },
+                                            key = { idx, item -> "mov_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
                                         ) { _, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
@@ -725,7 +725,7 @@ fun HomeScreen(
                                     ) {
                                         itemsIndexed(
                                             items = seriesPreview,
-                                            key = { idx, item -> "ser_${idx}_${item.sourceId}_${item.id}_${item.detailUrl}" },
+                                            key = { idx, item -> "ser_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
                                         ) { _, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
@@ -755,7 +755,7 @@ fun HomeScreen(
                                     ) {
                                         itemsIndexed(
                                             items = livePreview,
-                                            key = { idx, item -> "live_${idx}_${item.sourceId}_${item.id}_${item.detailUrl}" },
+                                            key = { idx, item -> "live_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
                                         ) { _, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
@@ -793,7 +793,7 @@ fun HomeScreen(
                                     ) {
                                         itemsIndexed(
                                             items = sortedSectionItems,
-                                            key = { idx, item -> "secitem_${idx}_${section.sourceId}_${item.id}_${item.detailUrl}" },
+                                            key = { idx, item -> "secitem_${section.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
                                         ) { _, item ->
                                             MediaPosterCard(

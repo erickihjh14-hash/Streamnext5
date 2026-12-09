@@ -622,8 +622,26 @@ class DefaultWebPageFetcher(
     private fun safeReadBody(responseBody: okhttp3.ResponseBody?): String {
         if (responseBody == null) return ""
         return runCatching {
-            val raw = responseBody.string()
-            if (raw.length > 1_500_000) raw.take(1_500_000) else raw
+            // ANTES: responseBody.string() descargaba y decodificaba el cuerpo
+            // COMPLETO en memoria y recortaba después — una página/host de
+            // decenas de MB (o un gzip muy expansivo) agotaba la RAM antes del
+            // recorte y la app se cerraba al buscar con varias fuentes en
+            // paralelo. Ahora se lee del stream hasta el tope real y se corta
+            // ahí: nunca se materializa más del límite.
+            val maxBytes = 1_500_000
+            val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
+            val buf = ByteArray(32 * 1024)
+            responseBody.byteStream().use { input ->
+                var remaining = maxBytes
+                while (remaining > 0) {
+                    val n = input.read(buf, 0, minOf(buf.size, remaining))
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    remaining -= n
+                }
+            }
+            val charset = responseBody.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+            String(out.toByteArray(), charset)
         }.getOrDefault("")
     }
 
@@ -673,6 +691,11 @@ class DefaultWebPageFetcher(
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
+            // callTimeout total: sin él, cancelar la corrutina NO corta un
+            // execute() bloqueante en curso (la llamada sigue hasta morir
+            // sola, reteniendo el permiso del semáforo de búsqueda y
+            // acumulando trabajo zombi tras cada nueva búsqueda).
+            .callTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -1619,7 +1642,14 @@ class DefaultWebPageFetcher(
             return WebViewDynamicSnapshot(html = null)
         }
         val timeoutMs = if (interactiveSeasons) WEBVIEW_INTERACTIVE_TIMEOUT_MS else WEBVIEW_TIMEOUT_MS
-        return webViewMutex.withLock {
+        // El timeout envuelve TAMBIÉN la espera en la cola del mutex: antes,
+        // con varias fuentes cayendo al fallback WebView, las demás esperaban
+        // indefinidamente reteniendo permisos del semáforo de búsqueda
+        // (una búsqueda podía colgar minutos). Ahora la cola tiene 2 s
+        // máximo: si el WebView está ocupado, esta fuente devuelve null y
+        // la búsqueda sigue por HTTP.
+        return withTimeoutOrNull(timeoutMs + 2_000L) {
+          webViewMutex.withLock {
             if (shouldSkipBackgroundWebView()) {
                 return@withLock WebViewDynamicSnapshot(html = null)
             }
@@ -1841,7 +1871,8 @@ class DefaultWebPageFetcher(
                     snapshotResult
                 }
             } ?: WebViewDynamicSnapshot(html = null)
-        }
+          }
+        } ?: WebViewDynamicSnapshot(html = null)
     }
 
     private fun parseDynamicSnapshotJson(decoded: String): WebViewDynamicSnapshot {

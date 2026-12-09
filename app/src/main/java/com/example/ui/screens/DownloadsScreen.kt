@@ -296,7 +296,7 @@ fun DownloadsScreen(
                                 .testTag("downloads_active_header")
                         )
                     }
-                    itemsIndexed(activeQueue, key = { idx, item -> "dl_act_${idx}_${item.downloadId}" }) { _, entity ->
+                    itemsIndexed(activeQueue, key = { idx, item -> "dl_act_${item.downloadId}" }) { _, entity ->
                         ActiveDownloadCard(
                             entity = entity,
                             onPause = { onPauseDownload(entity.downloadId) },
@@ -319,7 +319,7 @@ fun DownloadsScreen(
                         )
                     }
 
-                    itemsIndexed(completedMovies, key = { idx, item -> "dl_mov_${idx}_${item.downloadId}" }) { _, entity ->
+                    itemsIndexed(completedMovies, key = { idx, item -> "dl_mov_${item.downloadId}" }) { _, entity ->
                         CompletedMovieCard(
                             entity = entity,
                             onPlay = { onPlayOffline(entity) },

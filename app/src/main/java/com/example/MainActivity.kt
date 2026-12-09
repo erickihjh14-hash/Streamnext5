@@ -63,6 +63,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -120,7 +122,9 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
@@ -150,15 +154,23 @@ class MainActivity : ComponentActivity() {
         CineHubImageLoader.installIfNeeded(this)
         com.example.core.AppPerformanceManager.init(this)
         com.example.core.AppNetworkOptimizer.init(this)
-        com.example.core.StreamMetadataPrefetchManager.init(this)
-        com.example.core.ProtectionShieldManager.init(this)
-        com.example.core.SourceHealthScanner.init(this)
-        com.example.data.addons.ExternalAddonManager.init(this)
         enableEdgeToEdge()
         setContent {
             CineHubTheme {
                 AppNavigation()
             }
+        }
+        // Inicializaciones pesadas DIFERIDAS tras el primer frame, en IO:
+        // leen SharedPreferences y parsean JSON (dominios verificados, salud
+        // de fuentes, addons). Antes corrían en serie en onCreate ANTES de
+        // setContent, bloqueando el hilo principal y retrasando la primera
+        // pantalla. Ninguna se necesita para pintar el primer frame: sus
+        // flows arrancan en estado por defecto y se actualizan al terminar.
+        lifecycleScope.launch(Dispatchers.IO) {
+            com.example.core.StreamMetadataPrefetchManager.init(this@MainActivity)
+            com.example.core.ProtectionShieldManager.init(this@MainActivity)
+            com.example.core.SourceHealthScanner.init(this@MainActivity)
+            com.example.data.addons.ExternalAddonManager.init(this@MainActivity)
         }
     }
 
@@ -483,6 +495,13 @@ private fun CineHubMainShell(
                             )
 
                             Box(modifier = Modifier.weight(1f)) {
+                                // SaveableStateHolder por pestaña: al cambiar de
+                                // destino se guarda el estado salvable (scroll
+                                // de listas, campos) y se restaura al volver.
+                                // Antes todo se destruía y Home/Search se
+                                // recomponían desde cero en cada cambio de tab.
+                                val saveableStateHolder = rememberSaveableStateHolder()
+                                saveableStateHolder.SaveableStateProvider(currentDestination.name) {
                                 when (currentDestination) {
                                     AppDestination.HOME -> HomeTabScope(
                                         viewModel = viewModel,
@@ -580,6 +599,7 @@ private fun CineHubMainShell(
                                             onSignedOut()
                                         }
                                     )
+                                }
                                 }
                             }
                         }

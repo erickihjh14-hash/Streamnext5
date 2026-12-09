@@ -525,7 +525,7 @@ fun SourcesScreen(
                             )
                         }
                     } else {
-                        itemsIndexed(filteredCustom, key = { idx, src -> "custom_${idx}_${src.id}" }) { _, source ->
+                        itemsIndexed(filteredCustom, key = { idx, src -> "custom_${src.id}" }) { _, source ->
                             val isCustomEnabled = source.id !in disabledCustomSourceIds
                             CustomSourceCard(
                                 source = source,
@@ -580,7 +580,7 @@ fun SourcesScreen(
                 )
             }
 
-            itemsIndexed(filteredPresets, key = { idx, p -> "preset_${idx}_${p.id}" }) { _, preset ->
+            itemsIndexed(filteredPresets, key = { idx, p -> "preset_${p.id}" }) { _, preset ->
                 val isEnabled = preset.id in enabledPresetIds
                 PresetProviderCard(
                     provider = preset,

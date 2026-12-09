@@ -513,7 +513,7 @@ fun SearchScreen(
                     ) {
                         itemsIndexed(
                             items = instantLocalMatches,
-                            key = { idx, item -> "inst_${idx}_${item.sourceId}_${item.detailUrl}" },
+                            key = { idx, item -> "inst_${item.sourceId}_${item.detailUrl}" },
                             contentType = { _, _ -> "poster_card" }
                         ) { _, item ->
                             val accent = parseHexColor(
@@ -715,7 +715,7 @@ fun SearchScreen(
                                                     ) {
                                                         itemsIndexed(
                                                             items = providerCatalogItems,
-                                                            key = { idx, item -> "pcat_${idx}_${activeProvider.id}_${item.detailUrl}" },
+                                                            key = { idx, item -> "pcat_${activeProvider.id}_${item.detailUrl}" },
                                                             contentType = { _, _ -> "poster_card" }
                                                         ) { _, item ->
                                                             MediaPosterCard(
@@ -756,7 +756,7 @@ fun SearchScreen(
                             val genreRows = STREAMFLIX_QUICK_GENRES.chunked(2)
                             itemsIndexed(
                                 items = genreRows,
-                                key = { idx, row -> "genre_row_${idx}_${row.first()}" }
+                                key = { idx, row -> "genre_row_${row.first()}" }
                             ) { _, row ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -952,7 +952,10 @@ fun SearchScreen(
                                     }
                                 }
                             } else {
-                                val rows = filtered.chunked(gridColumns)
+                                // remember: antes el chunked de TODOS los
+                                // resultados se recalculaba en cada
+                                // recomposición (cada tecla en el buscador).
+                                val rows = remember(filtered, gridColumns) { filtered.chunked(gridColumns) }
                                 LazyColumn(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -970,7 +973,7 @@ fun SearchScreen(
 
                                     itemsIndexed(
                                         items = rows,
-                                        key = { rowIdx, row -> "sgrid_${rowIdx}_${row.firstOrNull()?.detailUrl.orEmpty()}" }
+                                        key = { rowIdx, row -> "sgrid_${row.firstOrNull()?.detailUrl.orEmpty()}" }
                                     ) { _, rowItems ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1242,7 +1245,7 @@ fun SearchScreen(
 
                                 itemsIndexed(
                                     items = currentState.providerResults,
-                                    key = { idx, pr -> "global_${idx}_${pr.sourceId}" }
+                                    key = { idx, pr -> "global_${pr.sourceId}" }
                                 ) { _, providerResult ->
                                     GlobalProviderResultSection(
                                         providerResult = providerResult,
@@ -1487,7 +1490,7 @@ private fun ProviderChooserDialog(
                     if (manageMode && onToggleSourceEnabled != null) {
                         itemsIndexed(
                             items = filteredManageable,
-                            key = { idx, src -> "manage_${idx}_${src.id}" }
+                            key = { idx, src -> "manage_${src.id}" }
                         ) { _, src ->
                             val accent = parseHexColor(src.accentHex, MaterialTheme.colorScheme.primary)
                             Surface(
@@ -1560,7 +1563,7 @@ private fun ProviderChooserDialog(
                     } else {
                         itemsIndexed(
                             items = filteredActive,
-                            key = { idx, src -> "chooser_${idx}_${src.id}" }
+                            key = { idx, src -> "chooser_${src.id}" }
                         ) { _, src ->
                             val isSelected = src.id == selectedSourceId
                             val accent = parseHexColor(src.accentHex, MaterialTheme.colorScheme.primary)
@@ -1813,7 +1816,7 @@ private fun GlobalProviderResultSection(
                     ) {
                         itemsIndexed(
                             items = filtered,
-                            key = { idx, item -> "gitem_${idx}_${providerResult.sourceId}_${item.id}_${item.detailUrl}" },
+                            key = { idx, item -> "gitem_${providerResult.sourceId}_${item.id}_${item.detailUrl}" },
                             contentType = { _, _ -> "poster_card" }
                         ) { _, item ->
                             MediaPosterCard(

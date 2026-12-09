@@ -1082,6 +1082,20 @@ fun CineHubTopBar(
     }
 }
 
+// Scrim inferior compartido por TODAS las tarjetas: antes cada póster creaba
+// su propio Brush.verticalGradient en cada composición (shader nuevo por
+// tarjeta y por recomposición, overdraw constante durante el scroll). Un
+// solo Brush estático para toda la app.
+private val PosterBottomScrim: Brush by lazy {
+    Brush.verticalGradient(
+        colors = listOf(
+            Color.Transparent,
+            Color.Transparent,
+            Color.Black.copy(alpha = 0.72f)
+        )
+    )
+}
+
 @Composable
 fun MediaPosterCard(
     item: CatalogMediaItem,
@@ -1193,15 +1207,7 @@ fun MediaPosterCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.72f)
-                                    )
-                                )
-                            )
+                            .background(PosterBottomScrim)
                     )
                 } else if (item.year.isNotBlank() || onQuickPlay != null) {
                     Box(

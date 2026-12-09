@@ -232,7 +232,7 @@ fun BookmarksScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        itemsIndexed(filtered, key = { idx, it -> "bm_${idx}_${it.id}" }) { _, bookmark ->
+                        itemsIndexed(filtered, key = { idx, it -> "bm_${it.id}" }) { _, bookmark ->
                             BookmarkCard(
                                 bookmark = bookmark,
                                 onOpen = { onOpenBookmark(bookmark) },

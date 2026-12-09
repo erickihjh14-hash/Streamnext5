@@ -444,9 +444,14 @@ class CineHubViewModel(
     }
     private val prefetchSemaphore = Semaphore(if (deviceProfile?.isLowEnd == true) 1 else 2)
     private val catalogSemaphore = Semaphore(deviceProfile?.catalogConcurrency ?: 4)
+    // ANTES 16-28 permisos: cada fuente prueba 4-6 endpoints en serie dentro
+    // de su permiso, así que la concurrencia real era de decenas de sockets +
+    // parseos Jsoup simultáneos compitiendo por CPU — la búsqueda se sentía
+    // lenta y a veces cerraba la app (memoria). 6 fuentes a la vez sigue
+    // siendo búsqueda global rápida, pero con picos de memoria/CPU acotados:
+    // los resultados llegan un poco más escalonados y la app no se congela.
     private val searchSemaphore = Semaphore(
-        if (deviceProfile?.isLowEnd == true) 4
-        else ((deviceProfile?.searchConcurrency ?: 12) * 2).coerceIn(16, 28)
+        if (deviceProfile?.isLowEnd == true) 4 else 6
     )
     private var activeHistoryDocId: String? = null
     private var lastProgressPersistMs: Long = 0L
@@ -1184,7 +1189,9 @@ class CineHubViewModel(
         val target = activeDescriptors.value.firstOrNull { it.id == current.sourceId } ?: return
         val gen = searchGeneration.get()
 
-        viewModelScope.launch(Dispatchers.IO) {
+        // Asignado a searchJob: una búsqueda nueva lo cancela de verdad (antes
+        // seguía en segundo plano consumiendo red/CPU tras cambiar de búsqueda).
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
             _webSearchState.value = WebSearchState.SearchingMore
             val nextPage = currentSearchPage + 1
             extractor.searchSource(target, current.query, page = nextPage)
@@ -1200,7 +1207,9 @@ class CineHubViewModel(
                         sourceId = current.sourceId,
                         sourceName = current.sourceName,
                         results = combined,
-                        hasMore = incoming.isNotEmpty()
+                        // Sin items únicos nuevos, paginar más solo repite
+                        // duplicados (antes hasMore casi siempre era true).
+                        hasMore = uniqueNew.isNotEmpty()
                     )
                 }
                 .onFailure { err ->
@@ -1549,9 +1558,13 @@ class CineHubViewModel(
     fun retryProviderGlobalSearch(sourceId: String) {
         val currentState = _webSearchState.value as? WebSearchState.SuccessGlobalSearching ?: return
         val query = currentState.query
+        // Generación: si el usuario busca otra cosa mientras tanto, este
+        // reintento no debe publicar su resultado en la búsqueda nueva. Y va
+        // asignado a searchJob para que la búsqueda nueva lo cancele.
+        val gen = searchGeneration.get()
 
         if (sourceId == UniversalCatalogResolver.UNIVERSAL_SOURCE_ID) {
-            viewModelScope.launch(Dispatchers.IO) {
+            searchJob = viewModelScope.launch(Dispatchers.IO) {
                 globalResultsMutex.withLock {
                     val list = (_webSearchState.value as? WebSearchState.SuccessGlobalSearching)
                         ?.providerResults?.toMutableList() ?: return@withLock
@@ -1568,6 +1581,7 @@ class CineHubViewModel(
                     )
                 }
                 globalResultsMutex.withLock {
+                    if (searchGeneration.get() != gen) return@withLock
                     val list = (_webSearchState.value as? WebSearchState.SuccessGlobalSearching)
                         ?.providerResults?.toMutableList() ?: return@withLock
                     val idx = list.indexOfFirst { it.sourceId == sourceId }
@@ -1587,7 +1601,7 @@ class CineHubViewModel(
             ?: activeDescriptors.value.firstOrNull { it.id == sourceId }
             ?: return
 
-        viewModelScope.launch(Dispatchers.IO) {
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
             globalResultsMutex.withLock {
                 val list = (_webSearchState.value as? WebSearchState.SuccessGlobalSearching)
                     ?.providerResults?.toMutableList() ?: return@withLock
@@ -1600,6 +1614,7 @@ class CineHubViewModel(
 
             val res = searchProviderSingle(desc, query)
             globalResultsMutex.withLock {
+                if (searchGeneration.get() != gen) return@withLock
                 val list = (_webSearchState.value as? WebSearchState.SuccessGlobalSearching)
                     ?.providerResults?.toMutableList() ?: return@withLock
                 val idx = list.indexOfFirst { it.sourceId == sourceId }
@@ -5537,9 +5552,16 @@ class CineHubViewModel(
         const val PREF_DISABLED_CUSTOM_KEY_PREFIX = "disabled_custom_sources_v1"
         const val PREF_GLOBAL_SEARCH_KEY_PREFIX = "global_search_enabled_v2"
         const val PREF_CURRENT_PROVIDER_KEY_PREFIX = "current_provider_id_v1"
-        const val STARTUP_HEALTH_SCAN_DELAY_MS = 5_500L
+        // Antes 5,5 s: el escaneo de salud competía por CPU/red con el refresh
+        // del catálogo justo al abrir (primeros segundos = fluidez percibida).
+        // 30 s: el arranque va limpio y la reparación silenciosa igual ocurre.
+        const val STARTUP_HEALTH_SCAN_DELAY_MS = 30_000L
         const val SEARCH_EMIT_THROTTLE_MS = 160L
-        const val CATALOG_EMIT_THROTTLE_MS = 180L
+        // 180 ms emitía el catálogo completo ~5 veces por segundo durante la
+        // carga: cada emisión re-derivaba y re-compaginaba toda la Home en el
+        // hilo principal (tirones). 450 ms sigue viéndose progresivo y cuesta
+        // menos de la mitad de recomposiciones; la emisión final no cambia.
+        const val CATALOG_EMIT_THROTTLE_MS = 450L
         const val HOME_FEED_PRESET_LIMIT_STANDARD = 14
         const val HOME_FEED_PRESET_LIMIT_LOW_END = 8
 
