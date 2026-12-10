@@ -2627,10 +2627,43 @@ class CineHubViewModel(
 
     private fun resolvePlaybackResolutionPreference(): VideoResolutionPreference? = null
 
+    /** Timestamp pendiente de un enlace compartido (streamnext://watch?t=…). */
+    @Volatile private var pendingSharedStartMs: Long = 0L
+
+    fun setPendingSharedStart(startAtSeconds: Long) {
+        pendingSharedStartMs = startAtSeconds.coerceAtLeast(0L) * 1000L
+    }
+
+    private fun consumeSharedStart(fallbackMs: Long): Long {
+        val pending = pendingSharedStartMs
+        if (pending > 0L) {
+            pendingSharedStartMs = 0L
+            return pending
+        }
+        return fallbackMs.coerceAtLeast(0L)
+    }
+
+    /** Abre un enlace compartido: detalle + arranque en el segundo indicado. */
+    fun openSharedWatchLink(link: com.example.features.SharedWatchLink) {
+        if (link.detailUrl.isBlank()) return
+        setPendingSharedStart(link.startAtSeconds)
+        openMediaDetail(
+            CatalogMediaItem(
+                id = link.detailUrl.hashCode().toUInt().toString(16),
+                title = link.title.ifBlank { "Contenido compartido" },
+                posterUrl = "",
+                detailUrl = link.detailUrl,
+                sourceId = "",
+                sourceName = "Compartido",
+                category = "Compartido"
+            )
+        )
+    }
+
     fun playHostedMedia(hosted: HostedMediaItem, initialPositionMs: Long = 0L) {
         playMediaDirectly(
             item = hosted.toCatalogMediaItem(),
-            initialPositionMs = initialPositionMs
+            initialPositionMs = consumeSharedStart(initialPositionMs)
         )
     }
 
@@ -2852,7 +2885,7 @@ class CineHubViewModel(
                         playEpisodeInternal(
                             detail = syntheticDetail,
                             episode = targetEp,
-                            initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                            initialPositionMs = consumeSharedStart(initialPositionMs)
                         )
                     } else if (streams.isNotEmpty()) {
                         streams.firstOrNull { it.isDirectMedia }?.let { extractor.prewarmStream(it) }
@@ -2868,7 +2901,7 @@ class CineHubViewModel(
                             mediaType = MediaType.MOVIE,
                             useDesktopMode = true,
                             suggestedResolutionPreference = resolvePlaybackResolutionPreference(),
-                            initialPositionMs = initialPositionMs.coerceAtLeast(0L),
+                            initialPositionMs = consumeSharedStart(initialPositionMs),
                             stayStrictlyNative = false
                         )
                         refreshedPlaybackKeys.clear()
@@ -2908,7 +2941,7 @@ class CineHubViewModel(
                 mediaType = item.mediaType,
                 useDesktopMode = item.useDesktopMode,
                 suggestedResolutionPreference = resolvePlaybackResolutionPreference(),
-                initialPositionMs = initialPositionMs.coerceAtLeast(0L),
+                initialPositionMs = consumeSharedStart(initialPositionMs),
                 year = item.year,
                 stayStrictlyNative = false
             )
@@ -2932,14 +2965,14 @@ class CineHubViewModel(
                             episodeLabel = effectiveEpisodeHint,
                             fallbackDetailUrl = item.detailUrl
                         ) ?: detail.episodes.first()
-                        playEpisodeInternal(detail, targetEp, initialPositionMs = initialPositionMs.coerceAtLeast(0L))
+                        playEpisodeInternal(detail, targetEp, initialPositionMs = consumeSharedStart(initialPositionMs))
                     } else if (detail.streams.isNotEmpty()) {
                         launchSessionFromDetail(
                             detail = detail,
                             sortedEpisodes = detail.episodes,
                             baseStreams = detail.streams,
                             streamIndex = 0,
-                            initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                            initialPositionMs = consumeSharedStart(initialPositionMs)
                         )
                     } else {
                         val parsedEp = parseSeasonEpisode(effectiveEpisodeHint)
@@ -2959,7 +2992,7 @@ class CineHubViewModel(
                                 sortedEpisodes = detail.episodes,
                                 baseStreams = backups,
                                 streamIndex = 0,
-                                initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                                initialPositionMs = consumeSharedStart(initialPositionMs)
                             )
                         } else {
                             _statusBanner.value = "El addon ${directAddon.name} no devolvió enlaces para ${item.title}."
@@ -2991,7 +3024,7 @@ class CineHubViewModel(
                             sortedEpisodes = emptyList(),
                             baseStreams = backups,
                             streamIndex = 0,
-                            initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                            initialPositionMs = consumeSharedStart(initialPositionMs)
                         )
                     } else {
                         _statusBanner.value = formatPlaybackConnectionError(item.title, err)
@@ -3046,7 +3079,7 @@ class CineHubViewModel(
                             playEpisodeInternal(
                                 detail = normalizedDetail,
                                 episode = targetEpisode,
-                                initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                                initialPositionMs = consumeSharedStart(initialPositionMs)
                             )
                         }
                         usableStreams.isNotEmpty() -> {
@@ -3058,7 +3091,7 @@ class CineHubViewModel(
                                 sortedEpisodes = sortedEpisodes,
                                 baseStreams = usableStreams,
                                 streamIndex = 0,
-                                initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                                initialPositionMs = consumeSharedStart(initialPositionMs)
                             )
                         }
                         else -> {
@@ -3079,17 +3112,17 @@ class CineHubViewModel(
                                     sortedEpisodes = sortedEpisodes,
                                     baseStreams = failoverStreams,
                                     streamIndex = 0,
-                                    initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                                    initialPositionMs = consumeSharedStart(initialPositionMs)
                                 )
                             } else if (normalizedDetail.item.detailUrl.startsWith("http", ignoreCase = true)) {
                                 launchOpenWebSnifferPlayback(
                                     item = normalizedDetail.item,
                                     posterUrl = normalizedDetail.posterUrlOrFallback(item),
-                                    initialPositionMs = initialPositionMs.coerceAtLeast(0L),
+                                    initialPositionMs = consumeSharedStart(initialPositionMs),
                                     episodeLabel = preferredEpisodeLabel
                                 )
                             } else {
-                                playFromDetail(normalizedDetail, 0, initialPositionMs = initialPositionMs.coerceAtLeast(0L))
+                                playFromDetail(normalizedDetail, 0, initialPositionMs = consumeSharedStart(initialPositionMs))
                             }
                         }
                     }
@@ -3133,7 +3166,7 @@ class CineHubViewModel(
                             sortedEpisodes = emptyList(),
                             baseStreams = failoverStreams,
                             streamIndex = 0,
-                            initialPositionMs = initialPositionMs.coerceAtLeast(0L)
+                            initialPositionMs = consumeSharedStart(initialPositionMs)
                         )
                         return@onFailure
                     }
@@ -3157,7 +3190,7 @@ class CineHubViewModel(
                         launchOpenWebSnifferPlayback(
                             item = item.copy(detailUrl = safeDetailUrl),
                             posterUrl = item.posterUrl,
-                            initialPositionMs = initialPositionMs.coerceAtLeast(0L),
+                            initialPositionMs = consumeSharedStart(initialPositionMs),
                             episodeLabel = preferredEpisodeLabel
                         )
                     } else {
@@ -3198,7 +3231,7 @@ class CineHubViewModel(
             mediaType = item.mediaType,
             useDesktopMode = item.useDesktopMode,
             suggestedResolutionPreference = resolvePlaybackResolutionPreference(),
-            initialPositionMs = initialPositionMs.coerceAtLeast(0L),
+            initialPositionMs = consumeSharedStart(initialPositionMs),
             year = item.year,
             stayStrictlyNative = false
         )
@@ -3281,7 +3314,7 @@ class CineHubViewModel(
                 viewModelScope.launch {
                     _isResolvingEpisode.value = true
                     try {
-                        playEpisodeInternal(detail, sortedEpisodes.first(), initialPositionMs = initialPositionMs)
+                        playEpisodeInternal(detail, sortedEpisodes.first(), initialPositionMs = consumeSharedStart(initialPositionMs))
                     } finally {
                         _isResolvingEpisode.value = false
                     }
@@ -3302,7 +3335,7 @@ class CineHubViewModel(
                         _statusBanner.value = "Conectando vía fuentes espejo / IMDb..."
                         launchSessionFromDetail(detail, sortedEpisodes, failoverStreams, 0, initialPositionMs)
                     } else if (detail.item.detailUrl.startsWith("http", ignoreCase = true)) {
-                        launchOpenWebSnifferPlayback(detail.item, detail.item.posterUrl, initialPositionMs = initialPositionMs)
+                        launchOpenWebSnifferPlayback(detail.item, detail.item.posterUrl, initialPositionMs = consumeSharedStart(initialPositionMs))
                     } else {
                         _statusBanner.value = "No se encontraron servidores de video reproducibles para ${detail.item.title}."
                     }
@@ -3394,7 +3427,7 @@ class CineHubViewModel(
             currentEpisodeIndex = -1,
             useDesktopMode = detail.item.useDesktopMode,
             suggestedResolutionPreference = resolvePlaybackResolutionPreference(),
-            initialPositionMs = initialPositionMs.coerceAtLeast(0L),
+            initialPositionMs = consumeSharedStart(initialPositionMs),
             year = detail.year.ifBlank { detail.item.year },
             stayStrictlyNative = false
         )
@@ -3407,7 +3440,7 @@ class CineHubViewModel(
     fun playEpisode(detail: ExtractedMediaDetail, episode: ExtractedEpisode, initialPositionMs: Long = 0L) {
         viewModelScope.launch {
             _isResolvingEpisode.value = true
-            playEpisodeInternal(detail, episode, initialPositionMs = initialPositionMs)
+            playEpisodeInternal(detail, episode, initialPositionMs = consumeSharedStart(initialPositionMs))
             _isResolvingEpisode.value = false
         }
     }
@@ -3539,7 +3572,7 @@ class CineHubViewModel(
                     retryAction = SiteVerificationRetryAction.EpisodePlay(
                         detail = detail,
                         episode = episode,
-                        initialPositionMs = initialPositionMs
+                        initialPositionMs = consumeSharedStart(initialPositionMs)
                     )
                 )
                 registerChallengeProvider(req)
@@ -3612,7 +3645,7 @@ class CineHubViewModel(
             currentEpisodeIndex = epIdx,
             useDesktopMode = detail.item.useDesktopMode,
             suggestedResolutionPreference = resolvePlaybackResolutionPreference(),
-            initialPositionMs = initialPositionMs.coerceAtLeast(0L),
+            initialPositionMs = consumeSharedStart(initialPositionMs),
             year = detail.year.ifBlank { detail.item.year },
             stayStrictlyNative = false
         )
@@ -4739,7 +4772,7 @@ class CineHubViewModel(
                 sourceName = entry.sourceName,
                 mediaType = mediaType,
                 suggestedResolutionPreference = resolvePlaybackResolutionPreference(),
-                initialPositionMs = entry.positionMs,
+                initialPositionMs = consumeSharedStart(entry.positionMs),
                 stayStrictlyNative = false
             )
             _activePlayback.value = session
@@ -4761,7 +4794,7 @@ class CineHubViewModel(
         )
         playMediaDirectly(
             item = item,
-            initialPositionMs = entry.positionMs,
+            initialPositionMs = consumeSharedStart(entry.positionMs),
             preferredEpisodeLabel = entry.episodeLabel
         )
     }

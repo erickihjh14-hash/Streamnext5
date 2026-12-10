@@ -256,6 +256,14 @@ fun PlayerQuickTracksSheet(
     onSelectServer: (Int) -> Unit,
     onSelectAudio: (LivePlayerTrackOption) -> Unit,
     onSelectSubtitle: (LivePlayerTrackOption?) -> Unit,
+    // 3A/4A: tamaño y delay de subtítulos + modo de salto de intro.
+    subtitleTextScale: Float = 1.0f,
+    onSubtitleTextScaleChange: (Float) -> Unit = {},
+    subtitleDelayMs: Long = 0L,
+    onSubtitleDelayChange: (Long) -> Unit = {},
+    skipIntroMode: String = "CARDS",
+    onSkipIntroModeChange: (String) -> Unit = {},
+    onMarkIntroEndHere: (() -> Unit)? = null,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -584,6 +592,109 @@ fun PlayerQuickTracksSheet(
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                     ) {
+                        // 3A/4A: ajustes de subtítulo (tamaño/delay) y salto de intro.
+                        item(key = "sub_prefs") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.06f))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Tamaño del subtítulo",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0.8f, 1.0f, 1.25f, 1.5f).forEach { scale ->
+                                        val selected = kotlin.math.abs(subtitleTextScale - scale) < 0.01f
+                                        Surface(
+                                            onClick = { onSubtitleTextScaleChange(scale) },
+                                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.10f),
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier.testTag("subtitle_size_$scale")
+                                        ) {
+                                            Text(
+                                                text = "${(scale * 100).toInt()}%",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "Delay: ${if (subtitleDelayMs > 0) "+" else ""}${subtitleDelayMs} ms",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(-600L, -200L, 0L, 200L, 600L).forEach { d ->
+                                        val selected = subtitleDelayMs == d
+                                        Surface(
+                                            onClick = { onSubtitleDelayChange(d) },
+                                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.10f),
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier.testTag("subtitle_delay_$d")
+                                        ) {
+                                            Text(
+                                                text = if (d > 0) "+${d}" else d.toString(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "Saltar intro",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("OFF" to "No", "CARDS" to "Botón", "AUTO" to "Automático").forEach { (mode, label) ->
+                                        val selected = skipIntroMode == mode
+                                        Surface(
+                                            onClick = { onSkipIntroModeChange(mode) },
+                                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.10f),
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier.testTag("skip_intro_mode_$mode")
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (onMarkIntroEndHere != null) {
+                                    Surface(
+                                        onClick = onMarkIntroEndHere,
+                                        color = Color.White.copy(alpha = 0.10f),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.testTag("mark_intro_end_button")
+                                    ) {
+                                        Text(
+                                            text = "Marcar fin de intro aquí (para esta serie)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         item(key = "sub_off") {
                             val isOffSelected = subtitlesDisabled || subtitleOptions.none { it.isSelected }
                             TrackOptionRow(

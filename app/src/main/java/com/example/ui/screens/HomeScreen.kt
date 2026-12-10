@@ -195,6 +195,11 @@ fun HomeScreen(
     val seriesList = derivedCatalog.seriesList
     val liveList = derivedCatalog.liveList
     val accentBySource = derivedCatalog.accentBySource
+    // Cartelera de estrenos: año en curso y anterior, sin duplicados por URL.
+    val premieresList = remember(allItems) {
+        com.example.features.PremiereLogic.selectPremieres(allItems, limit = 24)
+    }
+    val premieresPreview = premieresList.take(12)
     val moviesPreview = derivedCatalog.moviesPreview
     val seriesPreview = derivedCatalog.seriesPreview
     val livePreview = derivedCatalog.livePreview
@@ -634,6 +639,36 @@ fun HomeScreen(
                             }
                         }
                     } else {
+                        if (premieresPreview.isNotEmpty()) {
+                            item(key = "home_section_estrenos", contentType = "catalog_row") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeader(
+                                        title = "🆕 Cartelera de estrenos (${premieresList.size})",
+                                        actionLabel = "Ver todas",
+                                        onActionClick = { onTypeFilterChange(CatalogTypeFilter.ALL) }
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = premieresPreview,
+                                            key = { idx, item -> "est_${item.sourceId}_${item.id}_${item.detailUrl}" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
+                                            val accent = accentBySource[item.sourceId] ?: fallbackPrimary
+                                            MediaPosterCard(
+                                                item = item,
+                                                accentColor = accent,
+                                                onClick = { onOpenMediaDetail(item) },
+                                                onQuickPlay = { onPlayMediaDirectly(item) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (moviesPreview.isNotEmpty()) {
                             item(key = "home_section_movies", contentType = "catalog_row") {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

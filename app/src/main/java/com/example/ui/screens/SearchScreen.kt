@@ -160,9 +160,14 @@ fun SearchScreen(
     onStopSearchEarly: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var draftQuery by remember(searchQuery) { mutableStateOf(searchQuery) }
     var typeFilter by remember { mutableStateOf(CatalogTypeFilter.ALL) }
     var sortOption by remember { mutableStateOf(CatalogSortOption.RELEVANCE) }
+    // 6A: filtros de idioma/calidad (persistidos y sincronizables).
+    val searchFeaturePrefs = remember { com.example.features.StreamNextPreferences.get(context) }
+    var languageFilter by remember { mutableStateOf(searchFeaturePrefs.searchLanguageFilter) }
+    var minQualityFilter by remember { mutableStateOf(searchFeaturePrefs.searchMinQuality) }
     var inspectedError by remember { mutableStateOf<Pair<String, Throwable>?>(null) }
     var showProviderChooser by remember { mutableStateOf(false) }
     var showSiteCoverageDialog by remember { mutableStateOf(false) }
@@ -581,6 +586,50 @@ fun SearchScreen(
                         )
                     }
                 }
+                // 6A: idioma (latino primero) y calidad mínima.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("ALL" to "Todo idioma", "LATINO" to "Español latino", "CASTELLANO" to "Castellano", "SUBTITULADO" to "Subtitulado", "INGLES" to "Inglés").forEach { (code, label) ->
+                        FilterChip(
+                            selected = languageFilter == code,
+                            onClick = {
+                                languageFilter = code
+                                searchFeaturePrefs.searchLanguageFilter = code
+                            },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .tvFocusRing(shape = RoundedCornerShape(8.dp))
+                                .testTag("search_lang_filter_${code.lowercase()}")
+                        )
+                    }
+                    listOf("" to "Toda calidad", "720" to "HD 720+", "1080" to "FHD 1080+").forEach { (code, label) ->
+                        FilterChip(
+                            selected = minQualityFilter == code,
+                            onClick = {
+                                minQualityFilter = code
+                                searchFeaturePrefs.searchMinQuality = code
+                            },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .tvFocusRing(shape = RoundedCornerShape(8.dp))
+                                .testTag("search_quality_filter_${code.ifBlank { "all" }}")
+                        )
+                    }
+                }
             }
 
             // StreamFlix Main Search Body
@@ -909,13 +958,14 @@ fun SearchScreen(
                                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             }
                         } else {
-                            val filtered = remember(activeSuccess.results, typeFilter, sortOption) {
-                                activeSuccess.results
-                                    .filter { item -> matchesStreamFlixType(item, typeFilter) }
-                                    .let { list ->
-                                        if (sortOption == CatalogSortOption.RELEVANCE) list
-                                        else list.sortedByOption(sortOption)
-                                    }
+                            val filtered = remember(activeSuccess.results, typeFilter, sortOption, languageFilter, minQualityFilter) {
+                                val base = com.example.features.SearchFilterLogic.applySearchFilters(
+                                    items = activeSuccess.results.filter { item -> matchesStreamFlixType(item, typeFilter) },
+                                    languageFilter = languageFilter,
+                                    minQuality = minQualityFilter
+                                )
+                                if (sortOption == CatalogSortOption.RELEVANCE) base
+                                else base.sortedByOption(sortOption)
                             }
 
                             if (filtered.isEmpty() && !isLoadingMore) {

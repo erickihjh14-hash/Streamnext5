@@ -396,6 +396,30 @@ private fun CineHubMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
     StatusBannerCollector(viewModel = viewModel, snackbarHostState = snackbarHostState)
 
+    // Enlace compartido (streamnext://watch?url=…&t=…): abre el detalle y
+    // al reproducir arranca en el segundo indicado.
+    LaunchedEffect(Unit) {
+        val activity = context as? android.app.Activity ?: return@LaunchedEffect
+        val link = com.example.features.ShareLinks.parse(activity.intent)
+        if (link != null && link.detailUrl.isNotBlank()) {
+            viewModel.openSharedWatchLink(link)
+        }
+    }
+
+    // 2A: con cuenta Google, migrar biblioteca local a la nube una sola vez
+    // y sincronizar preferencias (subtítulos, calidad forzada, filtros, saltos).
+    // La sesión local ya no usa la cuenta: el historial/favoritos viven en
+    // Firestore por usuario desde el repositorio.
+    LaunchedEffect(currentUserId, isGoogleAccount) {
+        if (isGoogleAccount) {
+            runCatching {
+                com.example.features.CloudLibrarySync.pullPreferencesIfNewer(context, currentUserId)
+                com.example.features.CloudLibrarySync.migrateLocalLibraryToCloud(context, currentUserId)
+                com.example.features.CloudLibrarySync.pushPreferences(context, currentUserId)
+            }
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = isTv || maxWidth >= 600.dp
         val showUnderlayContent = activePlayback == null || isPlayerMinimized

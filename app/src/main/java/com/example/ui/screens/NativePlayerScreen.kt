@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -330,10 +331,6 @@ fun NativePlayerScreen(
     var engineMode by remember(episodeSessionKey) { mutableStateOf(PlaybackEngineMode.AUTO_CASCADE) }
     var hasEscalatedToDeepNative by remember(episodeSessionKey) { mutableStateOf(false) }
     var autoRetryRounds by remember(episodeSessionKey) { mutableIntStateOf(0) }
-    // Reintentos del MISMO servidor antes del error terminal (fallos transitorios
-    // de CDN/red que al segundo intento sí reproducen; clave en títulos con una
-    // sola opción, donde hoy el primer fracaso duro ya se rendía).
-    var sameStreamRetries by remember(episodeSessionKey) { mutableIntStateOf(0) }
     var showEngineOverlay by remember(episodeSessionKey) { mutableStateOf(false) }
     var isTestingServers by remember(episodeSessionKey) { mutableStateOf(false) }
     var serverDiagnostics by remember(episodeSessionKey) { mutableStateOf<Map<String, StreamDiagnosticResult>>(emptyMap()) }
@@ -575,6 +572,19 @@ fun NativePlayerScreen(
         ColorToneManager.updateLiveColorConfig(enhancementConfig.hdrColorConfig)
     }
 
+    val streamNextPrefsEarly = remember { com.example.features.StreamNextPreferences.get(context) }
+    var forcedQualityState by remember { mutableStateOf(streamNextPrefsEarly.forcedQuality) }
+
+    // 5A: calidad forzada elegida por el usuario (AUTO = comportamiento normal).
+    // Se aplica sobre enhancementConfig para reutilizar el pipeline de
+    // restricciones de track existente; no se persiste en el perfil visual.
+    LaunchedEffect(forcedQualityState) {
+        val forced = VideoResolutionPreference.entries.firstOrNull { it.name == forcedQualityState }
+        if (forced != null && enhancementConfig.resolutionPreference != forced) {
+            enhancementConfig = enhancementConfig.copy(resolutionPreference = forced)
+        }
+    }
+
     LaunchedEffect(session.suggestedResolutionPreference) {
         val suggested = session.suggestedResolutionPreference
         if (suggested != null) {
@@ -609,6 +619,19 @@ fun NativePlayerScreen(
     var liveSubtitleOptions by remember(activeStreamKey) { mutableStateOf<List<LivePlayerTrackOption>>(emptyList()) }
     var activeSubtitleCues by remember(activeStreamKey) { mutableStateOf<List<Cue>>(emptyList()) }
     var userDisabledSubtitles by remember(episodeSessionKey) { mutableStateOf(false) }
+
+    // Funciones 3A/4A/5A: preferencias unificadas (subtítulos, saltos, calidad forzada).
+    val streamNextPrefs = remember { com.example.features.StreamNextPreferences.get(context) }
+    var subtitleTextScaleState by remember { mutableFloatStateOf(streamNextPrefs.subtitleTextScale) }
+    var subtitleDelayMsState by remember { mutableLongStateOf(streamNextPrefs.subtitleDelayMs) }
+    var skipIntroModeState by remember { mutableStateOf(streamNextPrefs.skipIntroMode) }
+    var skipOutroEnabledState by remember { mutableStateOf(streamNextPrefs.skipOutroEnabled) }
+    var pendingNegativeDelayCues by remember(activeStreamKey) { mutableStateOf<List<Cue>?>(null) }
+    val learnedSkipMarkers = remember { com.example.features.LearnedSkipMarkers.get(context) }
+    var learnedIntroSegment by remember(session.title, session.subtitle) {
+        mutableStateOf(learnedSkipMarkers.loadIntro(session.title))
+    }
+    var dismissedSkipSegmentEndMs by remember(activeStreamKey) { mutableLongStateOf(-1L) }
     var vsyncMemcFailed by remember(episodeSessionKey) { mutableStateOf(false) }
     var memcFailureRetries by remember(episodeSessionKey) { mutableIntStateOf(0) }
     val useVSyncMemc = enhancementConfig.frameInterpolation != FrameInterpolationMode.OFF && !vsyncMemcFailed
@@ -1087,33 +1110,6 @@ fun NativePlayerScreen(
         return true
     }
 
-    /**
-     * Última línea antes del error terminal: reintentar el servidor actual (con
-     * UA/red ya escalados) hasta 2 veces. Resetea solo lo de ESTE stream: los
-     * demás enlaces duros siguen fuera. Devuelve true si la reproducción sigue.
-     */
-    fun retrySameStreamOnce(errorReason: String): Boolean {
-        if (!ConnectionStabilityPolicy.shouldRetrySameStream(
-                isServerPinned = isServerPinned,
-                isOffline = session.isOfflinePlayback,
-                retriesUsed = sameStreamRetries
-            )
-        ) return false
-        sameStreamRetries += 1
-        attemptedStreamIndices = setOf(selectedStreamIndex)
-        failedDirectUrls = failedDirectUrls.filter { it != currentStream.url }.toSet()
-        capturedDirectUrl = null
-        playerError = null
-        isBuffering = true
-        forcedMimeType = null
-        triedMimeTypes = emptySet()
-        headerVariant = 0
-        recoveryAttemptsForUrl = 0
-        liveRecoveryMessage = "Reintentando ${currentStream.label} (intento ${sameStreamRetries + 1})..."
-        webViewReloadNonce++
-        return true
-    }
-
     fun advanceToNextServer(failedUrl: String?, errorReason: String, preservePositionMs: Long = -1L) {
         if (isServerPinned) {
             liveRecoveryMessage = null
@@ -1240,8 +1236,6 @@ fun NativePlayerScreen(
                         playerError = null
                     } else if (tryAutoRetryRound(resumeClockSuffix)) {
                         // Continúa en ronda extra con otro servidor / otro UA.
-                    } else if (retrySameStreamOnce(errorReason)) {
-                        // Fallo posiblemente transitorio: mismo servidor, otro intento.
                     } else {
                         liveRecoveryMessage = null
                         isBuffering = false
@@ -1270,10 +1264,6 @@ fun NativePlayerScreen(
                 playerError = null
             } else if (tryAutoRetryRound(resumeClockSuffix)) {
                 // Continúa en ronda extra con otro servidor / otro UA.
-            } else if (retrySameStreamOnce(errorReason)) {
-                // Fallo posiblemente transitorio: mismo servidor, otro intento,
-                // ANTES de rendirse (y antes de escalar a IA, que queda como
-                // último recurso si el reintento también falla).
             } else {
                 liveRecoveryMessage = null
                 isBuffering = false
@@ -1461,43 +1451,6 @@ fun NativePlayerScreen(
                         errorReason = "El servidor ${currentStream.label} tardó demasiado en responder."
                     )
                 }
-            }
-        }
-    }
-
-    // Vigilante de EXTRACCIÓN (pre-URL directa): el watchdog de arranque solo
-    // corre cuando ya hay capturedDirectUrl. Si un embed se cuelga resolviendo
-    // (intersticial eterno, JS que nunca suelta el media, extractor atascado),
-    // nadie avanzaba jamás y la opción parecía "muerta" para siempre. Aqui se
-    // cronometra esa fase con un presupuesto MAYOR que cualquier espera legitima
-    // del sniffer y, al agotarlo, se salta al siguiente servidor conservando
-    // la posición. Nunca con servidor fijado (elección explícita del usuario).
-    LaunchedEffect(activeStreamKey, session.isOfflinePlayback, isDeviceOnline, isServerPinned) {
-        if (session.isOfflinePlayback || !isDeviceOnline || isServerPinned) return@LaunchedEffect
-        var waitedMs = 0L
-        while (true) {
-            delay(1_000L)
-            val stillExtracting = capturedDirectUrl == null &&
-                !isCurrentUrlReady &&
-                playerError == null &&
-                isBuffering &&
-                isDeviceOnline &&
-                !isServerPinned
-            if (!stillExtracting) {
-                waitedMs = 0L
-                continue
-            }
-            waitedMs += 1_000L
-            val budgetMs = ConnectionStabilityPolicy.computeExtractionWaitMs(
-                isLowEnd = perfProfile.isLowEnd,
-                isDeepNative = engineMode == PlaybackEngineMode.EXO_DEEP_NATIVE || hasEscalatedToDeepNative
-            )
-            if (waitedMs >= budgetMs) {
-                waitedMs = 0L
-                advanceToNextServer(
-                    failedUrl = currentStream.url,
-                    errorReason = "El servidor ${currentStream.label} tardó demasiado en entregar el video."
-                )
             }
         }
     }
@@ -2468,7 +2421,24 @@ fun NativePlayerScreen(
                         }
 
                         override fun onCues(cueGroup: CueGroup) {
-                            activeSubtitleCues = cueGroup.cues
+                            // 3A: delay de subtítulos. Positivo: se programa la
+                            // aparición. Negativo: se muestra el grupo anterior
+                            // (cola de un grupo) para adelantarlos aprox. un cue.
+                            val delay = subtitleDelayMsState
+                            val incoming = cueGroup.cues
+                            when {
+                                userDisabledSubtitles -> activeSubtitleCues = incoming
+                                delay > 0L -> {
+                                    android.os.Handler(android.os.Looper.getMainLooper())
+                                        .postDelayed({ activeSubtitleCues = incoming }, delay)
+                                }
+                                delay < 0L -> {
+                                    val previous = pendingNegativeDelayCues
+                                    if (previous != null) activeSubtitleCues = previous
+                                    pendingNegativeDelayCues = incoming
+                                }
+                                else -> activeSubtitleCues = incoming
+                            }
                         }
 
                         override fun onIsPlayingChanged(playing: Boolean) {
@@ -2530,7 +2500,13 @@ fun NativePlayerScreen(
                                             ts.setParameters(
                                                 ts.buildUponParameters()
                                                     .setPreferredAudioLanguages(*NativeMediaIntegrityGuard.PREFERRED_SPANISH_LANGUAGE_CODES)
-                                                    .setPreferredTextLanguages(*NativeMediaIntegrityGuard.PREFERRED_SPANISH_LANGUAGE_CODES)
+                                                    .setPreferredTextLanguages(
+                                                *(if (streamNextPrefs.subtitleLanguage == "es") {
+                                                    NativeMediaIntegrityGuard.PREFERRED_SPANISH_LANGUAGE_CODES
+                                                } else {
+                                                    arrayOf(streamNextPrefs.subtitleLanguage)
+                                                })
+                                            )
                                                     .setSelectUndeterminedTextLanguage(false)
                                             )
                                         }
@@ -2881,7 +2857,7 @@ fun NativePlayerScreen(
                             .setMimeType(sub.mimeType.ifBlank { MimeTypes.TEXT_VTT })
                             .setLanguage(sub.language.ifBlank { if (isEs) "es" else "und" })
                             .setLabel(sub.label.ifBlank { if (isEs) "Español" else "Subtítulos" })
-                            .setSelectionFlags(if (isEs) C.SELECTION_FLAG_DEFAULT else 0)
+                            .setSelectionFlags(if (isEs && streamNextPrefs.subtitleLanguage == "es") C.SELECTION_FLAG_DEFAULT else 0)
                             .build()
                     }
                     val mediaItem = if (session.isOfflinePlayback) {
@@ -3099,6 +3075,11 @@ fun NativePlayerScreen(
                                     }
                                 },
                                 update = { subtitleView ->
+                                    // 3A: tamaño de subtítulo según preferencia.
+                                    subtitleView.setFixedTextSize(
+                                        android.util.TypedValue.COMPLEX_UNIT_SP,
+                                        16f * subtitleTextScaleState
+                                    )
                                     subtitleView.setCues(activeSubtitleCues)
                                 },
                                 modifier = Modifier.fillMaxSize()
@@ -5513,6 +5494,34 @@ fun NativePlayerScreen(
                     }
                     showQuickTracksSheet = false
                 },
+                subtitleTextScale = subtitleTextScaleState,
+                onSubtitleTextScaleChange = { scale ->
+                    touchOverlay()
+                    subtitleTextScaleState = scale
+                    streamNextPrefs.subtitleTextScale = scale
+                },
+                subtitleDelayMs = subtitleDelayMsState,
+                onSubtitleDelayChange = { delay ->
+                    touchOverlay()
+                    subtitleDelayMsState = delay
+                    streamNextPrefs.subtitleDelayMs = delay
+                    pendingNegativeDelayCues = null
+                },
+                skipIntroMode = skipIntroModeState,
+                onSkipIntroModeChange = { mode ->
+                    touchOverlay()
+                    skipIntroModeState = mode
+                    streamNextPrefs.skipIntroMode = mode
+                    dismissedSkipSegmentEndMs = -1L
+                },
+                onMarkIntroEndHere = {
+                    touchOverlay()
+                    val pos = activeExoPlayer?.currentPosition?.coerceAtLeast(0L) ?: currentPosMs
+                    if (pos > 15_000L) {
+                        learnedIntroSegment = learnedSkipMarkers.saveIntroEnd(session.title, pos)
+                        showQuickTracksSheet = false
+                    }
+                },
                 onClose = {
                     touchOverlay()
                     showQuickTracksSheet = false
@@ -5687,6 +5696,133 @@ fun NativePlayerScreen(
                             contentDescription = "Descartar aviso de idioma",
                             tint = Color.White.copy(alpha = 0.78f),
                             modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4A: botón Saltar intro/outro (marcador aprendido, heurística u outro).
+        val skipSegment = if (!isMinimized && playerError == null && durationMs > 0L &&
+            skipIntroModeState != "OFF"
+        ) {
+            com.example.features.SkipSegmentEngine.activeSegment(
+                positionMs = currentPosMs,
+                durationMs = durationMs,
+                learned = learnedIntroSegment,
+                heuristicIntroEnabled = skipIntroModeState == "AUTO",
+                outroEnabled = skipOutroEnabledState
+            )?.takeIf { it.endMs != dismissedSkipSegmentEndMs }
+        } else null
+        if (skipSegment != null) {
+            Surface(
+                onClick = {
+                    touchOverlay()
+                    if (skipIntroModeState == "AUTO") {
+                        activeExoPlayer?.seekTo(skipSegment.endMs)
+                    } else {
+                        activeExoPlayer?.seekTo(skipSegment.endMs)
+                    }
+                },
+                color = MaterialTheme.colorScheme.primary,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = if (controlsVisible) 108.dp else 28.dp, end = 20.dp)
+                    .testTag("native_player_skip_segment_button")
+            ) {
+                Text(
+                    text = skipSegment.kind.buttonLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+
+        // Compartir con marca de tiempo + selector rápido de calidad forzada (5A).
+        if (!isMinimized && playerError == null && activeDirectUrl != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = if (controlsVisible) 108.dp else 28.dp, start = 16.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        touchOverlay()
+                        val pos = activeExoPlayer?.currentPosition
+                            ?.coerceAtLeast(0L) ?: currentPosMs
+                        com.example.features.ShareLinks.launchShare(
+                            context = context,
+                            detailUrl = session.detailUrl.ifBlank { session.title },
+                            title = session.title,
+                            positionMs = pos
+                        )
+                    },
+                    color = Color(0xE60B111C),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.testTag("native_player_share_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Compartir en este minuto",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Compartir",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                val forcedLabel = VideoResolutionPreference.entries
+                    .firstOrNull { it.name == forcedQualityState }?.shortLabel ?: "Auto"
+                Surface(
+                    onClick = {
+                        touchOverlay()
+                        val order = listOf(
+                            "AUTO", "UHD_4K", "FHD_1080P", "HD_720P", "SD_480P", "SD_360P", "PERFORMANCE"
+                        )
+                        val next = order[(order.indexOf(forcedQualityState).coerceAtLeast(0) + 1) % order.size]
+                        forcedQualityState = next
+                        streamNextPrefs.forcedQuality = next
+                    },
+                    color = Color(0xE60B111C),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.testTag("native_player_forced_quality_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.HighQuality,
+                            contentDescription = "Calidad forzada",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Calidad: $forcedLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
                         )
                     }
                 }
@@ -6828,8 +6964,6 @@ private fun VideoEnhancementSettingsOverlay(
                         // Antes TODO chip usaba selected=isNightSelected: solo
                         // "Noche" se marcaba alguna vez y la selección mentía.
                         val isSelected = isNightSelected ||
-                            (profile == ContentVisualProfile.RTX_QUALITY && config.frameInterpolation == FrameInterpolationMode.HZ_60 && config.dlssMode == DlssMode.QUALITY && config.liveTuning.nightWarmth >= 0.30f) ||
-                            (profile == ContentVisualProfile.PURE_FLUIDITY && config.frameInterpolation.targetHz >= 120 && config.bloomMode == BloomMode.OFF && config.motionBlurMode == MotionBlurMode.OFF) ||
                             (profile == ContentVisualProfile.CLASSIC_FLUID && config.bloomMode == BloomMode.SOFT && config.motionBlurMode == MotionBlurMode.CINEMATIC && config.dlssMode == DlssMode.BALANCED) ||
                             (profile == ContentVisualProfile.ACTION_120HZ && config.frameInterpolation.targetHz >= 120 && config.motionBlurMode != MotionBlurMode.OFF)
                         FilterChip(

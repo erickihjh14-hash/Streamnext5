@@ -371,5 +371,31 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(mediaId) && isValidId(episodeId);
       }
     }
+
+    // Preferencias de reproducción/búsqueda sincronizadas entre dispositivos (2A).
+    match /users/{userId}/settings/{docId} {
+      allow get, list: if isOwner(userId);
+      allow create, update: if isOwner(userId) &&
+        docId in ['preferences'] &&
+        incoming().keys().hasOnly([
+          'subtitleLanguage', 'autoSubtitles', 'subtitleTextScale', 'subtitleDelayMs',
+          'forcedQuality', 'skipIntroMode', 'skipOutroEnabled', 'smartDownloadQuality',
+          'searchLanguageFilter', 'searchMinQuality', 'learnedIntroEnds', 'updatedAtMillis'
+        ]) &&
+        incoming().subtitleLanguage is string && incoming().subtitleLanguage.size() <= 16 &&
+        incoming().autoSubtitles is bool &&
+        incoming().subtitleTextScale is number &&
+        incoming().subtitleTextScale >= 0.5 && incoming().subtitleTextScale <= 2.5 &&
+        incoming().subtitleDelayMs is int &&
+        incoming().subtitleDelayMs >= -5000 && incoming().subtitleDelayMs <= 5000 &&
+        incoming().forcedQuality is string && incoming().forcedQuality.size() <= 32 &&
+        incoming().skipIntroMode in ['OFF', 'CARDS', 'AUTO'] &&
+        incoming().skipOutroEnabled is bool &&
+        incoming().smartDownloadQuality is bool &&
+        incoming().searchLanguageFilter is string && incoming().searchLanguageFilter.size() <= 32 &&
+        incoming().searchMinQuality is string && incoming().searchMinQuality.size() <= 8 &&
+        incoming().updatedAtMillis is int;
+      allow delete: if isOwner(userId);
+    }
   }
 }

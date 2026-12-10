@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -589,6 +590,34 @@ fun MediaDetailScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "Mi Lista",
+                                        color = Color.White
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        com.example.features.ShareLinks.launchShare(
+                                            context = context,
+                                            detailUrl = item.detailUrl,
+                                            title = item.title,
+                                            positionMs = 0L
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .tvFocusRing(shape = MaterialTheme.shapes.small)
+                                        .testTag("detail_share_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Compartir",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Compartir",
                                         color = Color.White
                                     )
                                 }

@@ -44,9 +44,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.model.DownloadQualityOption
 import com.example.data.model.ExtractedEpisode
 import com.example.data.model.ExtractedMediaDetail
+import com.example.features.SmartQualityPolicy
+import com.example.features.StreamNextPreferences
 
 @Composable
 fun DownloadQualitySheet(
@@ -58,7 +62,20 @@ fun DownloadQualitySheet(
     onStartDownload: (selectedOption: DownloadQualityOption, wifiOnly: Boolean) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedOption by remember(options) { mutableStateOf(options.first()) }
+    val context = LocalContext.current
+    val featurePrefs = remember { StreamNextPreferences.get(context) }
+    // 1B: puntúa cada calidad según el espacio libre y recomienda una.
+    val freeBytes = remember { SmartQualityPolicy.freeSpaceBytes(context) }
+    val scoredOptions = remember(options, freeBytes) {
+        SmartQualityPolicy.score(options, freeBytes)
+    }
+    val recommendedOption = scoredOptions.firstOrNull { it.isRecommended }?.option
+    var selectedOption by remember(options) {
+        mutableStateOf(
+            if (featurePrefs.smartDownloadQuality) recommendedOption ?: options.first()
+            else options.first()
+        )
+    }
     var wifiOnly by remember(initialWifiOnly) { mutableStateOf(initialWifiOnly) }
 
     val subjectTitle = if (episode != null) {
@@ -112,6 +129,30 @@ fun DownloadQualitySheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // 1B: estado de espacio y recomendación inteligente.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Espacio libre: ${SmartQualityPolicy.formatBytes(freeBytes)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (recommendedOption != null && featurePrefs.smartDownloadQuality) {
+                    Text(
+                        text = "Sugerido: ${recommendedOption.label}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEachIndexed { idx, opt ->
                     val isSelected = selectedOption.id == opt.id
@@ -162,6 +203,21 @@ fun DownloadQualitySheet(
                                         text = opt.estimatedSizeLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                val scored = scoredOptions.firstOrNull { it.option.id == opt.id }
+                                if (scored != null) {
+                                    Text(
+                                        text = SmartQualityPolicy.badgeFor(scored),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (scored.isRecommended) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (scored.isRecommended) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else if (!scored.fitsWithReserve) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                             }
@@ -217,6 +273,51 @@ fun DownloadQualitySheet(
                         onCheckedChange = { wifiOnly = it },
                         colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
                         modifier = Modifier.testTag("download_sheet_wifi_switch")
+                    )
+                }
+            }
+
+            // 1B: calidad automática según espacio libre.
+            var smartQuality by remember { mutableStateOf(featurePrefs.smartDownloadQuality) }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Calidad según espacio libre",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Recomienda 1080/720 según lo que cabe sin llenar tu teléfono",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = smartQuality,
+                        onCheckedChange = { enabled ->
+                            smartQuality = enabled
+                            featurePrefs.smartDownloadQuality = enabled
+                            if (enabled) recommendedOption?.let { selectedOption = it }
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.testTag("download_sheet_smart_quality_switch")
                     )
                 }
             }
