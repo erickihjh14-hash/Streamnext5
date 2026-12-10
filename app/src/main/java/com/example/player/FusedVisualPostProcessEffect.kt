@@ -83,6 +83,16 @@ enum class ContentVisualProfile(
     val shortLabel: String,
     val description: String
 ) {
+    RTX_QUALITY(
+        label = "Calidad RTX (60 Hz)",
+        shortLabel = "Calidad RTX",
+        description = "Todo al tope pero eficiente: HDR cine cálido, DLSS Calidad + FSR Ultra, bloom cremoso, deblock/deband fuertes y tono cálido acogedor a 60 Hz. Nitidez limpia tipo render RTX sin fundir la GPU."
+    ),
+    PURE_FLUIDITY(
+        label = "Fluidez Pura",
+        shortLabel = "Fluidez Pura",
+        description = "Interpolación al máximo real del panel (120/144 Hz) con todo el postproceso apagado: la GPU queda libre para el flujo y cada vsync presenta un frame nuevo."
+    ),
     CLASSIC_FLUID(
         label = "Clásico Fluido",
         shortLabel = "Clásico Fluido",
@@ -110,6 +120,71 @@ enum class ContentVisualProfile(
     );
 
     fun applyTo(current: VideoEnhancementConfig): VideoEnhancementConfig = when (this) {
+        RTX_QUALITY -> current.copy(
+            // 60 Hz fijos: a esa tasa el coste del postproceso cabe con todo al
+            // tope SIN bajar la fluidez, y el obturador 180° da el look "render"
+            // cinematográfico. La calidez viene del tono (nightWarmth 0.35, no
+            // modo noche oscuro) + saturación HDR contenida (nada de quemar).
+            // Nitidez limpia anti-halo (DLSS Calidad ×1.05, no al máximo: el
+            // exceso de sharpening es lo que delata lo falso).
+            frameInterpolation = FrameInterpolationMode.HZ_60,
+            interpolationMethod = InterpolationMethod.RIFE_FILM_IA,
+            hdrMode = HdrMode.CINEMA,
+            hdrColorConfig = HdrColorPreset.BALANCED.config.copy(
+                saturation = 1.14f,
+                brightness = 0.02f,
+                highlightProtection = 0.72f,
+                toneMappingFilter = HdrToneMappingFilter.NATURAL_BT2390
+            ),
+            bloomMode = BloomMode.CINEMA,
+            motionBlurMode = MotionBlurMode.CINEMATIC,
+            dlssMode = DlssMode.QUALITY,
+            dlss4kUpscale = false,
+            upscaleTech = UpscaleTechMode.FSR_ULTRA,
+            deblockMode = DeblockMode.STRONG,
+            debandMode = DebandMode.CINEMA_DARK,
+            autoQualityCalibration = false,
+            liveTuning = LiveEnhancementTuning(
+                motionBlurStrength = 0.75f,
+                bloomIntensity = 1.15f,
+                bloomThresholdOffset = -0.04f,
+                dlssSharpness = 1.05f,
+                nightWarmth = 0.35f,
+                deblockStrength = 0.80f,
+                debandStrength = 0.85f,
+                interpolationStrength = 1.0f
+            )
+        )
+
+        PURE_FLUIDITY -> current.copy(
+            // Objetivo 144: el pacer lo capa al modo real del panel (120 en la
+            // mayoría), así que siempre corre al máximo que la pantalla dé.
+            // Todo el postproceso VISUAL apagado (bloom/blur/HDR/deblock/deband
+            // = 0 pases extra) y DLSS en Rendimiento solo para no perder el
+            // detalle del frame: el presupuesto GPU es para el flujo MEMC.
+            frameInterpolation = FrameInterpolationMode.HZ_144,
+            interpolationMethod = InterpolationMethod.RIFE_FILM_IA,
+            hdrMode = HdrMode.OFF,
+            bloomMode = BloomMode.OFF,
+            motionBlurMode = MotionBlurMode.OFF,
+            dlssMode = DlssMode.PERFORMANCE,
+            dlss4kUpscale = false,
+            upscaleTech = UpscaleTechMode.FSR_EDGE,
+            deblockMode = DeblockMode.OFF,
+            debandMode = DebandMode.OFF,
+            autoQualityCalibration = false,
+            liveTuning = LiveEnhancementTuning(
+                motionBlurStrength = 0.0f,
+                bloomIntensity = 0.0f,
+                bloomThresholdOffset = 0.0f,
+                dlssSharpness = 0.85f,
+                nightWarmth = 0.0f,
+                deblockStrength = 0.0f,
+                debandStrength = 0.0f,
+                interpolationStrength = 1.10f
+            )
+        )
+
         CLASSIC_FLUID -> current.copy(
             frameInterpolation = FrameInterpolationMode.OFF,
             hdrMode = HdrMode.DYNAMIC,

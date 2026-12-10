@@ -88,3 +88,21 @@ Ahora compara contra `canon × speed` en ambos lados.
 - Eliminadas las carpetas `.github/.github` duplicadas (CI Java 17 obsoleta).
 - Tests nuevos en `VSyncMemcEngineTest`: `panelHzForTarget`,
   `quantizeNearestMidPhase` y cadencia centrada sin ráfaga inicial.
+
+## Perfiles extremos (v1.1.2): Calidad RTX y Fluidez Pura
+En el panel de mejora (Perfiles Rápidos) hay dos chips nuevos, los primeros:
+
+- **Calidad RTX (60 Hz):** todo al tope *eficiente* — interpolación a 60 Hz,
+  HDR Cine cálido (saturación contenida + `nightWarmth` 0.35: imagen acogedora,
+  no modo noche), bloom Cinema, obturador 180°, DLSS Calidad ×1.05 (nitidez
+  limpia sin halos), FSR Ultra, deblock fuerte y deband de cine. Sin upscale
+  4K: al ser un solo pase fusionado a 60 fps, el coste cabe sin bajar fluidez.
+- **Fluidez Pura:** objetivo 144 Hz (el pacer lo capa al máximo real del panel:
+  120/144), postproceso visual **apagado** (sin bloom/blur/HDR/deblock/deband)
+  y DLSS Rendimiento solo para no perder detalle. Toda la GPU queda para el
+  flujo MEMC: es el máximo de frames, a cambio de imagen más cruda.
+
+Ambos desactivan la autocalibración (para que nada pise el perfil al entrar
+un stream). En [ConnectionStabilityPolicy] y [VSyncPhasePacer] están las
+políticas puras testeables detrás del watchdog de extracción y la rejilla
+temporal (v1.1.1).

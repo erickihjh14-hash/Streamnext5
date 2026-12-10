@@ -6828,6 +6828,8 @@ private fun VideoEnhancementSettingsOverlay(
                         // Antes TODO chip usaba selected=isNightSelected: solo
                         // "Noche" se marcaba alguna vez y la selección mentía.
                         val isSelected = isNightSelected ||
+                            (profile == ContentVisualProfile.RTX_QUALITY && config.frameInterpolation == FrameInterpolationMode.HZ_60 && config.dlssMode == DlssMode.QUALITY && config.liveTuning.nightWarmth >= 0.30f) ||
+                            (profile == ContentVisualProfile.PURE_FLUIDITY && config.frameInterpolation.targetHz >= 120 && config.bloomMode == BloomMode.OFF && config.motionBlurMode == MotionBlurMode.OFF) ||
                             (profile == ContentVisualProfile.CLASSIC_FLUID && config.bloomMode == BloomMode.SOFT && config.motionBlurMode == MotionBlurMode.CINEMATIC && config.dlssMode == DlssMode.BALANCED) ||
                             (profile == ContentVisualProfile.ACTION_120HZ && config.frameInterpolation.targetHz >= 120 && config.motionBlurMode != MotionBlurMode.OFF)
                         FilterChip(
