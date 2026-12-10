@@ -45,10 +45,13 @@ object PlaybackBufferPolicy {
         isDataSaving: Boolean,
         isTurbo: Boolean
     ): LoadControlSpec {
-        // Techos contenidos a propósito: 48 MB + texturas MEMC a pantalla completa
-        // presionaban RAM en gama media y el sistema mataba la app (cierre súbito).
-        // 32 MB ≈ 50-100 s de video según bitrate: sigue absorbiendo baches largos
-        // sin competir con las texturas del motor de interpolación.
+        // El búfer de ExoPlayer vive en el HEAP JAVA (arreglos de bytes): el crash
+        // real capturado fue OutOfMemoryError en ExoPlayer:Playback con el límite
+        // de 64 MB (sin largeHeap) agotado a mitad de reproducción. Con largeHeap
+        // el límite sube a nivel OEM (>=256 MB típico), pero aun así estos techos
+        // dejan de sobra para UI, cachés e imágenes sin volver al cierre súbito:
+        // 24 MB ≈ 40-80 s de video según bitrate (el tope de bytes manda sobre
+        // los 120 s de duración en bitrates altos).
         val maxMs = when {
             underMemoryPressure -> 60_000
             isDataSaving -> 60_000
@@ -58,10 +61,10 @@ object PlaybackBufferPolicy {
         }
         val targetBytes = when {
             underMemoryPressure -> 16 * 1024 * 1024
-            isDataSaving -> 24 * 1024 * 1024
-            isLowEnd -> 24 * 1024 * 1024
-            isTurbo -> 48 * 1024 * 1024
-            else -> 32 * 1024 * 1024
+            isDataSaving -> 16 * 1024 * 1024
+            isLowEnd -> 16 * 1024 * 1024
+            isTurbo -> 32 * 1024 * 1024
+            else -> 24 * 1024 * 1024
         }
         return LoadControlSpec(
             minBufferMs = if (isLowEnd) 8_000 else 12_000,

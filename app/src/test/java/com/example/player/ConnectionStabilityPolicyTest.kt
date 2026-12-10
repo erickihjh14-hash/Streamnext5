@@ -43,7 +43,9 @@ class ConnectionStabilityPolicyTest {
         // Arranque rápido pero techo amplio: absorbe baches de red sin pausar.
         assertEquals(2_000, normal.bufferForPlaybackMs)
         assertTrue("max buffer >= 120s", normal.maxBufferMs >= 120_000)
-        assertTrue("target >= 32MB", normal.targetBufferBytes >= 32 * 1024 * 1024)
+        // El búfer vive en heap Java: 48 MB con heap de 64 MB (sin largeHeap)
+        // causaba OutOfMemoryError reproduciendo. Normal = 24 MB, lejos del límite.
+        assertEquals("target normal 24MB", 24 * 1024 * 1024, normal.targetBufferBytes)
         assertTrue(normal.maxBufferMs > normal.minBufferMs)
 
         val turbo = PlaybackBufferPolicy.compute(
