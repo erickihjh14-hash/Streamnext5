@@ -112,6 +112,37 @@ object ConnectionStabilityPolicy {
         )
     }
 
+    /**
+     * Presupuesto TOTAL de la fase de extracción (antes de tener URL directa):
+     * el watchdog de arranque solo cubría la fase de reproducción, así que un
+     * embed colgado en intersticial/JS nunca avanzaba al siguiente servidor y
+     * la pantalla se quedaba en buffering para siempre ("a veces no reproduce").
+     * El presupuesto nunca es menor que el máximo que el propio sniffer puede
+     * esperar legítimamente (base + extensiones), más margen para el motor
+     * profundo: solo salta ante un cuelgue real, no ante una espera normal.
+     */
+    fun computeExtractionWaitMs(isLowEnd: Boolean, isDeepNative: Boolean): Long {
+        val snifferMax = computeEmbedSnifferWait(isLowEnd).maxTotalWaitMs
+        return snifferMax + if (isDeepNative) 20_000L else 10_000L
+    }
+
+    /**
+     * Reintento del MISMO servidor antes de rendirse con error terminal.
+     * Clave cuando el título tiene una sola opción (o todas las demás ya
+     * fallaron): muchos fallos son transitorios (5xx, timeout, CDN que acepta
+     * al segundo intento) y hoy la pantalla se rendía al primer fracaso duro.
+     * Acotado a [maxRetries]; nunca con servidor fijado ni sin red.
+     */
+    fun shouldRetrySameStream(
+        isServerPinned: Boolean,
+        isOffline: Boolean,
+        retriesUsed: Int,
+        maxRetries: Int = 2
+    ): Boolean {
+        if (isServerPinned || isOffline) return false
+        return retriesUsed < maxRetries
+    }
+
     fun computeEmbedSnifferWait(isLowEnd: Boolean): SmartWaitBudget {
         // Intersticiales tipo Uqload/Streamtape tardan 10-25 s en soltar el video real:
         // 9 s cortaba justo antes de que apareciera. Se da más margen solo mientras

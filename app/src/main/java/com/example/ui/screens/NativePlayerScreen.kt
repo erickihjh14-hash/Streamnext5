@@ -330,6 +330,10 @@ fun NativePlayerScreen(
     var engineMode by remember(episodeSessionKey) { mutableStateOf(PlaybackEngineMode.AUTO_CASCADE) }
     var hasEscalatedToDeepNative by remember(episodeSessionKey) { mutableStateOf(false) }
     var autoRetryRounds by remember(episodeSessionKey) { mutableIntStateOf(0) }
+    // Reintentos del MISMO servidor antes del error terminal (fallos transitorios
+    // de CDN/red que al segundo intento sí reproducen; clave en títulos con una
+    // sola opción, donde hoy el primer fracaso duro ya se rendía).
+    var sameStreamRetries by remember(episodeSessionKey) { mutableIntStateOf(0) }
     var showEngineOverlay by remember(episodeSessionKey) { mutableStateOf(false) }
     var isTestingServers by remember(episodeSessionKey) { mutableStateOf(false) }
     var serverDiagnostics by remember(episodeSessionKey) { mutableStateOf<Map<String, StreamDiagnosticResult>>(emptyMap()) }
@@ -1083,6 +1087,33 @@ fun NativePlayerScreen(
         return true
     }
 
+    /**
+     * Última línea antes del error terminal: reintentar el servidor actual (con
+     * UA/red ya escalados) hasta 2 veces. Resetea solo lo de ESTE stream: los
+     * demás enlaces duros siguen fuera. Devuelve true si la reproducción sigue.
+     */
+    fun retrySameStreamOnce(errorReason: String): Boolean {
+        if (!ConnectionStabilityPolicy.shouldRetrySameStream(
+                isServerPinned = isServerPinned,
+                isOffline = session.isOfflinePlayback,
+                retriesUsed = sameStreamRetries
+            )
+        ) return false
+        sameStreamRetries += 1
+        attemptedStreamIndices = setOf(selectedStreamIndex)
+        failedDirectUrls = failedDirectUrls.filter { it != currentStream.url }.toSet()
+        capturedDirectUrl = null
+        playerError = null
+        isBuffering = true
+        forcedMimeType = null
+        triedMimeTypes = emptySet()
+        headerVariant = 0
+        recoveryAttemptsForUrl = 0
+        liveRecoveryMessage = "Reintentando ${currentStream.label} (intento ${sameStreamRetries + 1})..."
+        webViewReloadNonce++
+        return true
+    }
+
     fun advanceToNextServer(failedUrl: String?, errorReason: String, preservePositionMs: Long = -1L) {
         if (isServerPinned) {
             liveRecoveryMessage = null
@@ -1209,6 +1240,8 @@ fun NativePlayerScreen(
                         playerError = null
                     } else if (tryAutoRetryRound(resumeClockSuffix)) {
                         // Continúa en ronda extra con otro servidor / otro UA.
+                    } else if (retrySameStreamOnce(errorReason)) {
+                        // Fallo posiblemente transitorio: mismo servidor, otro intento.
                     } else {
                         liveRecoveryMessage = null
                         isBuffering = false
@@ -1237,6 +1270,10 @@ fun NativePlayerScreen(
                 playerError = null
             } else if (tryAutoRetryRound(resumeClockSuffix)) {
                 // Continúa en ronda extra con otro servidor / otro UA.
+            } else if (retrySameStreamOnce(errorReason)) {
+                // Fallo posiblemente transitorio: mismo servidor, otro intento,
+                // ANTES de rendirse (y antes de escalar a IA, que queda como
+                // último recurso si el reintento también falla).
             } else {
                 liveRecoveryMessage = null
                 isBuffering = false
@@ -1424,6 +1461,43 @@ fun NativePlayerScreen(
                         errorReason = "El servidor ${currentStream.label} tardó demasiado en responder."
                     )
                 }
+            }
+        }
+    }
+
+    // Vigilante de EXTRACCIÓN (pre-URL directa): el watchdog de arranque solo
+    // corre cuando ya hay capturedDirectUrl. Si un embed se cuelga resolviendo
+    // (intersticial eterno, JS que nunca suelta el media, extractor atascado),
+    // nadie avanzaba jamás y la opción parecía "muerta" para siempre. Aqui se
+    // cronometra esa fase con un presupuesto MAYOR que cualquier espera legitima
+    // del sniffer y, al agotarlo, se salta al siguiente servidor conservando
+    // la posición. Nunca con servidor fijado (elección explícita del usuario).
+    LaunchedEffect(activeStreamKey, session.isOfflinePlayback, isDeviceOnline, isServerPinned) {
+        if (session.isOfflinePlayback || !isDeviceOnline || isServerPinned) return@LaunchedEffect
+        var waitedMs = 0L
+        while (true) {
+            delay(1_000L)
+            val stillExtracting = capturedDirectUrl == null &&
+                !isCurrentUrlReady &&
+                playerError == null &&
+                isBuffering &&
+                isDeviceOnline &&
+                !isServerPinned
+            if (!stillExtracting) {
+                waitedMs = 0L
+                continue
+            }
+            waitedMs += 1_000L
+            val budgetMs = ConnectionStabilityPolicy.computeExtractionWaitMs(
+                isLowEnd = perfProfile.isLowEnd,
+                isDeepNative = engineMode == PlaybackEngineMode.EXO_DEEP_NATIVE || hasEscalatedToDeepNative
+            )
+            if (waitedMs >= budgetMs) {
+                waitedMs = 0L
+                advanceToNextServer(
+                    failedUrl = currentStream.url,
+                    errorReason = "El servidor ${currentStream.label} tardó demasiado en entregar el video."
+                )
             }
         }
     }

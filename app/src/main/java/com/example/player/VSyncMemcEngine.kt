@@ -595,7 +595,18 @@ internal class VSyncMemcRenderer(
                 val engineAlpha = computeEngineAlpha(frameTimeNanos)
                 renderPresentPass(snap, engineAlpha)
                 runCatching {
-                    EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, frameTimeNanos)
+                    // Presentar en el SIGUIENTE vsync: el swap termina ya pasado
+                    // el inicio de este vsync; sellar con el periodo medido hace
+                    // que SurfaceFlinger lo muestre justo un ciclo después, que
+                    // es el instante para el que se calculó el alpha. Sellar con
+                    // el vsync actual dejaba la fase medio ciclo desfasada según
+                    // el jitter del render (detalle que delata el 120 falso).
+                    val presentationNs = if (smoothedVsyncPeriodNs > 0.0) {
+                        frameTimeNanos + smoothedVsyncPeriodNs.toLong()
+                    } else {
+                        frameTimeNanos
+                    }
+                    EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, presentationNs)
                 }
                 EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)
                 recordSwapTelemetry(frameTimeNanos, decision)

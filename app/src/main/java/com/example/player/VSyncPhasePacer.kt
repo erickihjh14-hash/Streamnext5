@@ -273,7 +273,16 @@ class VSyncPhasePacer {
             mode == FrameInterpolationMode.OFF -> 1.0f
             mode.exactMidFrames == 1 -> quantizeExactMidPhase(rawAlpha, 2)
             mode.exactMidFrames == 2 -> quantizeExactMidPhase(rawAlpha, 3)
-            else -> rawAlpha
+            else -> {
+                // Rejilla temporal exacta: si el panel es múltiplo (casi) exacto
+                // de la fuente (24p@120 = 5, 30p@120 = 4, 24p@60 = 2.5 no limpio…),
+                // cuantizar al paso de esa rejilla. Una captura REAL a 120 Hz cae
+                // siempre en instantes exactos de una rejilla así; con alpha
+                // continuo, el jitter de llegada dejaba frames a mitad de camino
+                // entre instantes (micro-tirón y sensación de "120 falso").
+                val gridSlices = gridSlicesForContinuous(sourceFps, safeDisplayHz)
+                if (gridSlices > 1) quantizeNearestMidPhase(rawAlpha, gridSlices) else rawAlpha
+            }
         }
 
         return VSyncStepDecision(
@@ -384,6 +393,22 @@ class VSyncPhasePacer {
          * sistemáticos. El tope es (n-1)/n: el 1.0 llega como alpha 0 del par
          * siguiente (su prev = curr anterior), paso uniforme.
          */
+        /**
+         * Rebanadas de la rejilla temporal del panel para modos CONTINUOS:
+         * nº entero de pasos por frame fuente si panel/fuente es (casi) entero
+         * (tolerancia 2 %); 0 si no hay rejilla limpia (p. ej. 25p@120) y el
+         * alpha debe ir continuo en vez de forzarse a una rejilla inexistente.
+         */
+        fun gridSlicesForContinuous(sourceFps: Float, panelHz: Float): Int {
+            val src = sourceFps.coerceIn(12f, 120f)
+            val panel = panelHz.coerceIn(30f, 240f)
+            val ratio = panel / src
+            val slices = ratio.roundToInt()
+            if (slices < 2) return 0
+            val err = abs(src * slices - panel) / panel
+            return if (err <= 0.02f) slices else 0
+        }
+
         fun quantizeNearestMidPhase(rawAlpha: Float, totalSlices: Int): Float {
             if (totalSlices <= 1) return 1.0f
             val clamped = rawAlpha.coerceIn(0.0f, 1.0f)
