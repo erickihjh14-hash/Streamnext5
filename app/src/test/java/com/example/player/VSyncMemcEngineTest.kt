@@ -191,6 +191,26 @@ class VSyncMemcEngineTest {
     }
 
     @Test
+    fun cleanPanelMultiple_exactModesUseFullPanelWhenItDividesCleanly() {
+        // 30p 2x en panel 120 Hz: 4 rebanadas limpias -> 120 Hz (no 60 bloqueado)
+        assertEquals(120f, VSyncPhasePacer.cleanPanelMultipleOutputHz(30f, 1, 120f), 0.001f)
+        // 24p 2x en 120 Hz: 5 rebanadas limpias -> 120 Hz
+        assertEquals(120f, VSyncPhasePacer.cleanPanelMultipleOutputHz(24f, 1, 120f), 0.001f)
+        // 24p 3x en 120 Hz: 5 rebanadas -> 120 Hz
+        assertEquals(120f, VSyncPhasePacer.cleanPanelMultipleOutputHz(24f, 2, 120f), 0.001f)
+        // 25p en 120 Hz no divide limpio: se respeta el múltiplo del modo (2x = 50)
+        assertEquals(50f, VSyncPhasePacer.cleanPanelMultipleOutputHz(25f, 1, 120f), 0.001f)
+        // Panel 60 Hz con 30p 2x: múltiplo del modo (60) sin pasarse del panel
+        assertEquals(60f, VSyncPhasePacer.cleanPanelMultipleOutputHz(30f, 1, 60f), 0.001f)
+        // Y el objetivo del pacer para el modo exacto usa ese mismo Hz
+        assertEquals(
+            120f,
+            VSyncPhasePacer.computeDesiredOutputHz(FrameInterpolationMode.X2_ONE_MID, 30f, 120f),
+            0.001f
+        )
+    }
+
+    @Test
     fun panelClamp_120HzModeNeverExceedsRealPanelRefresh() {
         // Panel de 60 Hz: pedir 120 Hz ya no se anuncia como 120 objetivo.
         assertEquals(

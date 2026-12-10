@@ -35,7 +35,7 @@ data class LoadControlSpec(
     val bufferForPlaybackMs: Int,
     val bufferForPlaybackAfterRebufferMs: Int,
     val targetBufferBytes: Int,
-    val backBufferMs: Int = 10_000
+    val backBufferMs: Int = 5_000
 )
 
 object PlaybackBufferPolicy {
@@ -45,19 +45,23 @@ object PlaybackBufferPolicy {
         isDataSaving: Boolean,
         isTurbo: Boolean
     ): LoadControlSpec {
+        // Techos contenidos a propósito: 48 MB + texturas MEMC a pantalla completa
+        // presionaban RAM en gama media y el sistema mataba la app (cierre súbito).
+        // 32 MB ≈ 50-100 s de video según bitrate: sigue absorbiendo baches largos
+        // sin competir con las texturas del motor de interpolación.
         val maxMs = when {
             underMemoryPressure -> 60_000
             isDataSaving -> 60_000
             isLowEnd -> 90_000
-            isTurbo -> 240_000
-            else -> 180_000
+            isTurbo -> 180_000
+            else -> 120_000
         }
         val targetBytes = when {
             underMemoryPressure -> 16 * 1024 * 1024
             isDataSaving -> 24 * 1024 * 1024
             isLowEnd -> 24 * 1024 * 1024
-            isTurbo -> 64 * 1024 * 1024
-            else -> 48 * 1024 * 1024
+            isTurbo -> 48 * 1024 * 1024
+            else -> 32 * 1024 * 1024
         }
         return LoadControlSpec(
             minBufferMs = if (isLowEnd) 8_000 else 12_000,

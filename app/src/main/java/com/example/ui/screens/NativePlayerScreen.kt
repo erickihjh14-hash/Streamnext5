@@ -668,10 +668,25 @@ fun NativePlayerScreen(
                     // los modos 2x/3x forzaban 120 Hz en paneles ≥115 Hz aunque
                     // el efectivo fuera 48/72 (24p→2x debe pedir 48, no 120):
                     // el panel cambiaba de modo para nada o ni cambiaba.
+                    // Modos exactos (2x/3x): si el panel admite un múltiplo limpio
+                    // mayor (30p@120Hz -> 4 rebanadas), se sincroniza a ese refresco
+                    // en vez de bloquear el panel en el múltiplo mínimo (60 Hz).
+                    val panelSyncFps = if (enhancementConfig.frameInterpolation.exactMidFrames > 0 && sourceFrameRate > 1f) {
+                        maxOf(
+                            effectiveFps.toFloat(),
+                            VSyncPhasePacer.cleanPanelMultipleOutputHz(
+                                sourceFps = sourceFrameRate,
+                                exactMidFrames = enhancementConfig.frameInterpolation.exactMidFrames,
+                                panelHz = sameResMaxHz
+                            )
+                        )
+                    } else {
+                        effectiveFps.toFloat()
+                    }
                     val displaySyncTargetHz = when {
                         effectiveFps <= 0 -> 0
                         else -> VideoEnhancementMath.clampToSupportedHz(
-                            effectiveFps.toFloat(),
+                            panelSyncFps,
                             sameResMaxHz
                         ).roundToInt()
                     }
@@ -1422,6 +1437,9 @@ fun NativePlayerScreen(
         var lastTotalBufferedMs = -1L
         while (true) {
             delay(1_000L)
+            // Nunca tumbar la app desde el vigilante: cualquier lectura sobre un
+            // player en plena liberación/reconstrucción se ignora y se reintenta.
+            try {
             if (capturedDirectUrl != stallTargetUrl || !isDeviceOnline || playerError != null) return@LaunchedEffect
             // Solo actuar si el video YA había arrancado (ready) y ahora está bufferando.
             if (!isBuffering || !isCurrentUrlReady) {
@@ -1433,7 +1451,8 @@ fun NativePlayerScreen(
             val player = activeExoPlayer ?: continue
             val bufferedPos = runCatching { player.bufferedPosition }.getOrDefault(-1L)
             val totalBuffered = runCatching { player.totalBufferedDuration }.getOrDefault(-1L)
-            val aheadMs = if (bufferedPos >= 0L) (bufferedPos - player.currentPosition).coerceAtLeast(0L) else 0L
+            val currentPos = runCatching { player.currentPosition }.getOrDefault(-1L)
+            val aheadMs = if (bufferedPos >= 0L && currentPos >= 0L) (bufferedPos - currentPos).coerceAtLeast(0L) else 0L
             val madeProgress = (lastBufferedPosMs >= 0L && bufferedPos > lastBufferedPosMs + 250L) ||
                 (lastTotalBufferedMs >= 0L && totalBuffered > lastTotalBufferedMs + 250L)
             lastBufferedPosMs = bufferedPos
@@ -1475,6 +1494,14 @@ fun NativePlayerScreen(
                 }
                 return@LaunchedEffect
             }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Player en transición (liberado/reconstruyéndose): seguir vigilando.
+                stallTicks = 0
+                lastBufferedPosMs = -1L
+                lastTotalBufferedMs = -1L
+            }
         }
     }
 
@@ -1493,15 +1520,17 @@ fun NativePlayerScreen(
         if (!isCurrentUrlReady || capturedDirectUrl == null) return@LaunchedEffect
         val fetcher = DefaultWebPageFetcher(context.applicationContext)
         val extractor = VideoStreamExtractor(fetcher)
-        val nextCandidates = session.streams.indices
-            .filter { idx -> idx != selectedStreamIndex && !session.streams[idx].isDirectMedia }
+        // Foto fija de las opciones (la sesión puede refrescarse mientras tanto).
+        val streamsSnapshot = session.streams.toList()
+        val nextCandidates = streamsSnapshot.indices
+            .filter { idx -> idx != selectedStreamIndex && !streamsSnapshot[idx].isDirectMedia }
             .sortedByDescending { idx ->
-                NativeMediaIntegrityGuard.classifyStreamLanguage(session.streams[idx]).rank
+                NativeMediaIntegrityGuard.classifyStreamLanguage(streamsSnapshot[idx]).rank
             }
             .take(2)
-        for (idx in nextCandidates) {
-            val candidate = session.streams[idx]
-            if (ResolvedStreamCache.get(candidate.url).isNotEmpty()) continue
+            .mapNotNull { idx -> streamsSnapshot.getOrNull(idx) }
+        for (candidate in nextCandidates) {
+            if (runCatching { ResolvedStreamCache.get(candidate.url).isNotEmpty() }.getOrDefault(false)) continue
             val resolved = runCatching {
                 extractor.resolveSingleEmbedOption(
                     embedUrl = candidate.url,
@@ -1513,7 +1542,7 @@ fun NativePlayerScreen(
             }.getOrDefault(emptyList())
             val directOnly = resolved.filter { it.isDirectMedia && it.url.startsWith("http", ignoreCase = true) }
             if (directOnly.isNotEmpty()) {
-                ResolvedStreamCache.put(candidate.url, directOnly)
+                runCatching { ResolvedStreamCache.put(candidate.url, directOnly) }
             }
         }
     }

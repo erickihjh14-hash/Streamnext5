@@ -973,9 +973,18 @@ internal class VSyncMemcRenderer(
         // (2x/3x) se cuantiza a rebanadas equidistantes: el alpha continuo del
         // motor caía en instantes arbitrarios del intervalo (0, 0.42, 0.83…)
         // y el movimiento se sentía a tirones en vez de pasos parejos.
-        val shapedAlpha = when (snap.frameInterpolation.exactMidFrames) {
-            1 -> VSyncPhasePacer.quantizeExactMidPhase(alpha.coerceIn(0.0f, 1.0f), 2)
-            2 -> VSyncPhasePacer.quantizeExactMidPhase(alpha.coerceIn(0.0f, 1.0f), 3)
+        val shapedAlpha = when (val exact = snap.frameInterpolation.exactMidFrames) {
+            1, 2 -> {
+                // Mismo múltiplo limpio que pide el pacer al panel (p. ej. 30p en
+                // 120 Hz = 4 rebanadas): cuantizar solo a 2/3 daría pasos dobles.
+                val periodNs = if (presentPairPeriodNs > 0L) presentPairPeriodNs.toDouble()
+                else pacer.currentSourcePeriodNs()
+                val srcFps = (1_000_000_000.0 / periodNs).toFloat().coerceIn(12f, 120f)
+                val panelHz = maxOf(displayRefreshHz, panelMaxRefreshHz)
+                val cleanHz = VSyncPhasePacer.cleanPanelMultipleOutputHz(srcFps, exact, panelHz)
+                val slices = (cleanHz / srcFps).roundToInt().coerceAtLeast(exact + 1)
+                VSyncPhasePacer.quantizeExactMidPhase(alpha.coerceIn(0.0f, 1.0f), slices)
+            }
             else -> alpha.coerceIn(0.0f, 1.0f)
         }
         GLES20.glUniform1f(prog.uniform("uAlpha"), shapedAlpha)

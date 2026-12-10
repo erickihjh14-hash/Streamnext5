@@ -294,9 +294,30 @@ class VSyncPhasePacer {
             val panelHz = displayRefreshHz.coerceIn(30f, 240f)
             return when {
                 mode == FrameInterpolationMode.OFF -> safeSrc.coerceAtMost(panelHz)
-                mode.exactMidFrames > 0 -> (safeSrc * (mode.exactMidFrames + 1)).coerceAtMost(panelHz)
+                mode.exactMidFrames > 0 -> cleanPanelMultipleOutputHz(safeSrc, mode.exactMidFrames, panelHz)
                 else -> mode.targetHz.toFloat().coerceAtLeast(60f).coerceAtMost(panelHz)
             }
+        }
+
+        /**
+         * Múltiplo exacto aprovechando el panel: un modo 2x con fuente 30p en un
+         * panel de 120 Hz se quedaba en 60 fps (2 rebanadas) aunque el panel puede
+         * dar 4 rebanadas limpias (120 fps). Si el cociente panel/fuente es entero
+         * (o casi) y mayor que el múltiplo del modo, se sube a ese múltiplo limpio:
+         * misma cadencia exacta y equidistante, el doble de fluidez. Si no cae
+         * limpio (p. ej. 25p en 120 Hz), se respeta el múltiplo del modo.
+         */
+        fun cleanPanelMultipleOutputHz(sourceFps: Float, exactMidFrames: Int, panelHz: Float): Float {
+            val safeSrc = sourceFps.coerceIn(12f, 120f)
+            val panel = panelHz.coerceIn(30f, 240f)
+            val baseMult = (exactMidFrames + 1).coerceAtLeast(1)
+            val panelMult = (panel / safeSrc).roundToInt()
+            val useMult = if (panelMult > baseMult && abs(safeSrc * panelMult - panel) <= panel * 0.03f) {
+                panelMult
+            } else {
+                baseMult
+            }
+            return (safeSrc * useMult).coerceAtMost(panel)
         }
 
         /**
