@@ -66,7 +66,12 @@ class VSyncPhasePacer {
     private var lastVsyncNs: Long = 0L
 
     private var phase: Double = 0.0
-    private var cadenceAccumulator: Double = 1.0
+    // Bresenham CENTRADO (0.5, igual que VideoEnhancementMath.INITIAL_PHASE_ACCUMULATOR):
+    // con 1.0 los dos primeros vsync se emitían seguidos y luego el patrón empezaba
+    // torcido (emitir,emitir,saltar,emitir...) = micro-tirón periódico a 60 Hz sobre
+    // panel de 120 Hz. Con 0.5 el patrón sale centrado: emitir,saltar,emitir,saltar.
+    private var cadenceAccumulator: Double = CENTERED_CADENCE_SEED
+    private var lastCadenceTargetHz: Float = 0f
     private var renderedStillHold: Boolean = false
     private var forceRedrawPending: Boolean = true
 
@@ -81,7 +86,8 @@ class VSyncPhasePacer {
         hasQueuedNext = false
         lastVsyncNs = 0L
         phase = 0.0
-        cadenceAccumulator = 1.0
+        cadenceAccumulator = CENTERED_CADENCE_SEED
+        lastCadenceTargetHz = 0f
         renderedStillHold = false
         forceRedrawPending = true
     }
@@ -234,10 +240,20 @@ class VSyncPhasePacer {
         // Fractional VSync cadence pacer:
         // If targetHz >= displayRefreshHz * 0.96 -> emit on EVERY VSync (full 120 / 90 / 60 / 144 FPS lock!).
         // If targetHz < displayRefreshHz (e.g. 60 or 90 FPS on a 120Hz panel) -> pace evenly without bursts.
+        // Si el objetivo cambió (usuario cambia de modo, o el panel conmutó de
+        // 60→120 Hz), recentrar el acumulador: arrastrar el resto de la cadencia
+        // anterior producía una ráfaga inicial irregular tras cada cambio.
+        if (abs(targetHz - lastCadenceTargetHz) > 0.5f) {
+            cadenceAccumulator = CENTERED_CADENCE_SEED
+            lastCadenceTargetHz = targetHz
+        }
+
         val shouldEmitOnThisVsync = if (mode == FrameInterpolationMode.OFF) {
             promoteNow || forceRedrawPending
         } else if (targetHz >= safeDisplayHz * 0.96f) {
-            cadenceAccumulator = 1.0
+            // Full-rate: NO sembrar el acumulador en 1.0 — si luego se baja a un
+            // objetivo fraccional (60 en panel 120), ese 1.0 causaba la ráfaga doble.
+            cadenceAccumulator = CENTERED_CADENCE_SEED
             true
         } else {
             val ratio = (targetHz / safeDisplayHz).toDouble().coerceIn(0.1, 1.0)
@@ -271,6 +287,9 @@ class VSyncPhasePacer {
     }
 
     companion object {
+        /** Semilla centrada del Bresenham de cadencia fraccional (ver [cadenceAccumulator]). */
+        const val CENTERED_CADENCE_SEED = 0.5
+
         private const val DEFAULT_24P_PERIOD_NS = 41_666_667.0
         private const val MIN_SOURCE_PERIOD_NS = 8_000_000.0   // 125 FPS cap
         private const val MAX_SOURCE_PERIOD_NS = 125_000_000.0 // 8 FPS floor
@@ -353,6 +372,49 @@ class VSyncPhasePacer {
         }
 
         /**
+         * Cuantización al paso SINTHETIZADO más cercano (no al bucket por suelo).
+         *
+         * El alpha del motor se ancla a la captura del frame fuente, pero los
+         * vsync del panel llegan con una fase arbitraria respecto a esa captura.
+         * Con suelo ([quantizeExactMidPhase]) el borde de bucket puede caer justo
+         * entre dos vsync: un paso se repite (frame duplicado) y el siguiente se
+         * salta dos — judder periódico aunque la cadencia media sea perfecta.
+         * Cuantizar al múltiplo más cercano centra cada paso sobre el instante
+         * ideal (0, 1/n, 2/n…) y hace la repetición/salto simétricos en vez de
+         * sistemáticos. El tope es (n-1)/n: el 1.0 llega como alpha 0 del par
+         * siguiente (su prev = curr anterior), paso uniforme.
+         */
+        fun quantizeNearestMidPhase(rawAlpha: Float, totalSlices: Int): Float {
+            if (totalSlices <= 1) return 1.0f
+            val clamped = rawAlpha.coerceIn(0.0f, 1.0f)
+            val step = (clamped * totalSlices).roundToInt().coerceIn(0, totalSlices - 1)
+            return step.toFloat() / totalSlices.toFloat()
+        }
+
+        /**
+         * Modo de panel a pedir para un objetivo de salida dado, conocidos los
+         * modos REALES del panel (`Display.supportedModes`).
+         *
+         * Regla: el menor modo soportado que sea >= objetivo; si ninguno llega,
+         * el máximo soportado. NUNCA bajar por debajo del objetivo habiendo un
+         * modo superior: pedir 72 Hz (24p×3) en un panel 60/120 debe dejar el
+         * panel en 120 y que el pacer emita 72 con cadencia fraccional pareja
+         * (3 de cada 5 vsync), NO degradar a 60 como hacía la escalera de
+         * [clampToSupportedHz] (72→60: 20% menos fluidez y pasos desiguales).
+         * El pacer ya sabe emitir fracciones exactas; el panel solo debe
+         * garantizar suficientes vsync. Devuelve 0 si no hay modos válidos.
+         */
+        fun panelHzForTarget(requestedHz: Float, supportedHz: Iterable<Float>): Float {
+            val modes = supportedHz
+                .filter { it in 30f..240f }
+                .map { it }
+                .distinct()
+                .sorted()
+            if (modes.isEmpty() || requestedHz <= 0f) return 0f
+            return modes.firstOrNull { it >= requestedHz - 0.5f } ?: modes.last()
+        }
+
+        /**
          * Inicio programado (reloj de captura) de la interpolación del par cuyo
          * frame "curr" se capturó en [pairCurrCaptureNs]: curr + 1 periodo.
          *
@@ -388,13 +450,18 @@ class VSyncPhasePacer {
         }
 
         private fun snapNearCanonicalPeriod(rawPeriodNs: Double, speed: Float): Double {
-            // rawPeriodNs ya llega dividido entre la velocidad de reproducción
-            // (ptsDelta / speed en onSourceFrameArrived), así que dividir otra
-            // vez entre speed arruinaba el snap a fps canónicos con speed != 1.
+            // rawPeriodNs ya llega dividido entre la velocidad (ptsDelta / speed),
+            // así que rawFps es la cadencia EFECTIVA (canon * speed), no la del
+            // fuente puro. Comparar contra `canon` a secas solo "enganchaba" con
+            // speed=1 y, peor, a speed=2 un 24p efectivo a 48 fps se confundía
+            // con un 48p canónico a 1x. Se compara contra canon*speed en ambos
+            // lados y se devuelve el periodo efectivo canónico.
             val rawFps = 1_000_000_000.0 / rawPeriodNs
+            val safeSpeed = speed.coerceIn(0.25f, 4.0f).toDouble()
             for (canon in CANONICAL_FPS) {
-                if (abs(rawFps - canon) <= canon * 0.04) {
-                    return 1_000_000_000.0 / (canon * speed)
+                val effectiveCanon = canon * safeSpeed
+                if (abs(rawFps - effectiveCanon) <= effectiveCanon * 0.04) {
+                    return 1_000_000_000.0 / effectiveCanon
                 }
             }
             return rawPeriodNs

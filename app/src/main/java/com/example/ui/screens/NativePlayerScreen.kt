@@ -685,10 +685,22 @@ fun NativePlayerScreen(
                     }
                     val displaySyncTargetHz = when {
                         effectiveFps <= 0 -> 0
-                        else -> VideoEnhancementMath.clampToSupportedHz(
-                            panelSyncFps,
-                            sameResMaxHz
-                        ).roundToInt()
+                        else -> {
+                            // Modo REAL de esta resolución: el menor >= objetivo.
+                            // Pedir 72 Hz (24p×3) en panel 60/120 fijaba la ventana
+                            // en 60 (escalera); ahora va a 120 y el pacer emite 72
+                            // fraccional parejo. Sin modos de la resolución, escalera.
+                            val sameResRates = candidates
+                                .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+                                .map { it.refreshRate }
+                            VSyncPhasePacer.panelHzForTarget(panelSyncFps, sameResRates)
+                                .takeIf { it > 0f }
+                                ?.roundToInt()
+                                ?: VideoEnhancementMath.clampToSupportedHz(
+                                    panelSyncFps,
+                                    sameResMaxHz
+                                ).roundToInt()
+                        }
                     }
                     val chosenId = VideoEnhancementMath.selectPreferredDisplayModeId(
                         candidates = candidates,

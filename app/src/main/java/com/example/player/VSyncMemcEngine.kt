@@ -206,6 +206,9 @@ internal class VSyncMemcRenderer(
      * cambiaba el modo del panel y todo seguía a 60 Hz.
      */
     @Volatile private var panelMaxRefreshHz = 60.0f
+    /** Todos los modos del panel (Display.supportedModes), para pedir el modo
+     *  real correcto según el objetivo — no una escalera fija supuesta. */
+    @Volatile private var supportedRefreshRates: List<Float> = emptyList()
     @Volatile private var isPlaybackPlaying = true
     @Volatile private var isReleased = false
 
@@ -236,6 +239,14 @@ internal class VSyncMemcRenderer(
         flowThread.start()
         flowHandler = Handler(flowThread.looper)
         renderHandler.post { initEglAndDecoderSurface() }
+    }
+
+    fun updateSupportedRefreshRates(rates: List<Float>) {
+        val clean = rates.filter { it in 30f..240f }.distinct()
+        if (clean.isNotEmpty()) {
+            supportedRefreshRates = clean
+            panelMaxRefreshHz = clean.max()
+        }
     }
 
     fun attachDisplaySurface(surface: Surface, width: Int, height: Int, refreshHz: Float) {
@@ -983,7 +994,10 @@ internal class VSyncMemcRenderer(
                 val panelHz = maxOf(displayRefreshHz, panelMaxRefreshHz)
                 val cleanHz = VSyncPhasePacer.cleanPanelMultipleOutputHz(srcFps, exact, panelHz)
                 val slices = (cleanHz / srcFps).roundToInt().coerceAtLeast(exact + 1)
-                VSyncPhasePacer.quantizeExactMidPhase(alpha.coerceIn(0.0f, 1.0f), slices)
+                // Al paso más cercano (centrado), no por suelo: con fase de vsync
+                // arbitraria el suelo repetía/saltaba pasos de forma sistemática
+                // (el "tirón" periódico en modos exactos). Ver quantizeNearestMidPhase.
+                VSyncPhasePacer.quantizeNearestMidPhase(alpha.coerceIn(0.0f, 1.0f), slices)
             }
             else -> alpha.coerceIn(0.0f, 1.0f)
         }
@@ -1162,28 +1176,37 @@ internal class VSyncMemcRenderer(
         // Pedir un Hz que el panel puede dar de verdad: capacidad máxima
         // (supportedModes), ajustada a la escalera estándar (120/90/60…).
         val panelHz = if (panelMaxRefreshHz >= 30f) panelMaxRefreshHz else displayRefreshHz
-        val desiredHz = VSyncPhasePacer.clampToSupportedHz(
-            VSyncPhasePacer.computeDesiredOutputHz(
-                mode = snap.frameInterpolation,
-                sourceFps = declaredSourceFps,
-                displayRefreshHz = panelHz
-            ),
-            panelHz
+        val targetHz = VSyncPhasePacer.computeDesiredOutputHz(
+            mode = snap.frameInterpolation,
+            sourceFps = declaredSourceFps,
+            displayRefreshHz = panelHz
         )
+        // Modo REAL del panel: el menor soportado >= objetivo (72 Hz → 120 Hz
+        // con emisión fraccional del pacer, jamás degradar a 60). Sin lista de
+        // modos, la escalera clásica como respaldo.
+        val desiredHz = VSyncPhasePacer.panelHzForTarget(targetHz, supportedRefreshRates)
+            .takeIf { it > 0f }
+            ?: VSyncPhasePacer.clampToSupportedHz(targetHz, panelHz)
         if (!force && kotlin.math.abs(desiredHz - lastAppliedSurfaceHz) < 0.5f) return
         lastAppliedSurfaceHz = desiredHz
 
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // DEFAULT (no FIXED_SOURCE): nuestro render sale en cada vsync del
+                // panel, no a una fuente fija. Con FIXED_SOURCE, un objetivo sin
+                // modo exacto (p. ej. 72 Hz en panel 60/120) no conmutaba nunca y
+                // el panel se quedaba en 60. Con DEFAULT, SurfaceFlinger toma el
+                // voto (panelHzForTarget ya eligió un modo real >= objetivo) y el
+                // pacer emite la fracción exacta sobre ese panel.
                 surface.setFrameRate(
                     desiredHz,
-                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
                     Surface.CHANGE_FRAME_RATE_ALWAYS
                 )
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 surface.setFrameRate(
                     desiredHz,
-                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
                 )
             }
         }
@@ -1465,7 +1488,12 @@ class VSyncMemcSurfaceView(
         }.getOrDefault(60f)
     }
 
+    private fun currentSupportedRefreshRates(): List<Float> = runCatching {
+        display?.supportedModes?.map { it.refreshRate } ?: emptyList()
+    }.getOrDefault(emptyList())
+
     override fun surfaceCreated(holder: SurfaceHolder) {
+        renderer.updateSupportedRefreshRates(currentSupportedRefreshRates())
         val frame = holder.surfaceFrame
         renderer.attachDisplaySurface(
             surface = holder.surface,
@@ -1476,6 +1504,7 @@ class VSyncMemcSurfaceView(
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        renderer.updateSupportedRefreshRates(currentSupportedRefreshRates())
         renderer.updateSurfaceSize(width, height, currentDisplayRefreshHz())
     }
 

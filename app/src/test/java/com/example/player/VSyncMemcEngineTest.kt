@@ -318,4 +318,60 @@ class VSyncMemcEngineTest {
         )
         assertFalse(LiveEnhancementTuning(interpolationStrength = 0.4f).isDefault)
     }
+
+    @Test
+    fun panelHzForTarget_neverDowngradesBelowTargetWhenHigherModeExists() {
+        // 24p×3 = 72 Hz en panel 60/120: debe pedir 120 (emisión fraccional del
+        // pacer), NO degradar a 60 como hacía la escalera fija.
+        assertEquals(120f, VSyncPhasePacer.panelHzForTarget(72f, listOf(60f, 120f)), 0.001f)
+        // Objetivo exacto presente: ese modo.
+        assertEquals(60f, VSyncPhasePacer.panelHzForTarget(60f, listOf(60f, 120f)), 0.001f)
+        assertEquals(90f, VSyncPhasePacer.panelHzForTarget(90f, listOf(60f, 90f, 120f)), 0.001f)
+        // Nada llega: el máximo del panel.
+        assertEquals(90f, VSyncPhasePacer.panelHzForTarget(120f, listOf(60f, 90f)), 0.001f)
+        // Sin modos / sin objetivo: 0 (el caller cae a la escalera clásica).
+        assertEquals(0f, VSyncPhasePacer.panelHzForTarget(72f, emptyList()), 0.001f)
+        assertEquals(0f, VSyncPhasePacer.panelHzForTarget(0f, listOf(60f, 120f)), 0.001f)
+        // Basura fuera de rango se ignora.
+        assertEquals(120f, VSyncPhasePacer.panelHzForTarget(72f, listOf(0f, 60f, 900f, 120f)), 0.001f)
+    }
+
+    @Test
+    fun quantizeNearestMidPhase_centersStepsOnIdealInstants() {
+        // Mismos valores que quantizeExactMidPhase en zona segura…
+        assertEquals(0.0f, VSyncPhasePacer.quantizeNearestMidPhase(0.20f, 2), 0.001f)
+        assertEquals(0.5f, VSyncPhasePacer.quantizeNearestMidPhase(0.65f, 2), 0.001f)
+        assertEquals(0.0f, VSyncPhasePacer.quantizeNearestMidPhase(0.15f, 3), 0.001f)
+        assertEquals(1f / 3f, VSyncPhasePacer.quantizeNearestMidPhase(0.45f, 3), 0.001f)
+        assertEquals(2f / 3f, VSyncPhasePacer.quantizeNearestMidPhase(0.85f, 3), 0.001f)
+        // …y centrado en los bordes: 0.26 en 5 rebanadas está más cerca de 0.2 que de 0.
+        assertEquals(0.2f, VSyncPhasePacer.quantizeNearestMidPhase(0.26f, 5), 0.001f)
+        assertEquals(0.0f, VSyncPhasePacer.quantizeNearestMidPhase(0.09f, 5), 0.001f)
+        // Nunca llega a 1.0: el 1.0 es el alpha 0 del par siguiente.
+        assertEquals(0.8f, VSyncPhasePacer.quantizeNearestMidPhase(1.0f, 5), 0.001f)
+        assertEquals(1.0f, VSyncPhasePacer.quantizeNearestMidPhase(0.5f, 1), 0.001f)
+    }
+
+    @Test
+    fun fractionalCadence_centeredBresenhamNoInitialBurst() {
+        // 60 Hz sobre panel 120: debe emitir en los vsync pares, parejo.
+        // La semilla antigua (1.0) emitía los dos primeros seguidos (ráfaga).
+        val pacer = VSyncPhasePacer()
+        pacer.setDeclaredSourceFps(24f)
+        pacer.onSourceFrameArrived(arrivalNs = 0L)
+        pacer.onSourceFrameArrived(arrivalNs = 41_666_667L)
+
+        val emits = mutableListOf<Boolean>()
+        var vsyncNs = 50_000_000L
+        repeat(6) {
+            emits += pacer.onVsyncTick(
+                vsyncNs = vsyncNs,
+                mode = FrameInterpolationMode.HZ_60,
+                displayRefreshHz = 120f,
+                isPlaying = true
+            ).shouldRender
+            vsyncNs += 8_333_333L
+        }
+        assertEquals(listOf(true, false, true, false, true, false), emits)
+    }
 }

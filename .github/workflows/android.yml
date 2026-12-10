@@ -28,6 +28,11 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Tests del motor MEMC
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --tests "com.example.player.VSyncMemcEngineTest" --tests "com.example.player.VideoEnhancementEngineTest"
+
       - name: Buscar Gradle y compilar APK
         run: |
           if [ -f "./gradlew" ]; then
