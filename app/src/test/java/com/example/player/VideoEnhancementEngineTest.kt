@@ -104,12 +104,17 @@ class VideoEnhancementEngineTest {
             compatTier = CompatTier.FLAGSHIP
         )
         assertEquals(FrameInterpolationMode.HZ_120, flagshipHighHzCfg.frameInterpolation)
-        // v1.1.0: post-efectos neutros por defecto en TODOS los equipos (el
-        // usuario los percibía como imagen rara); solo interpola.
+        // v1.2.1 Imagen Perfecta: calidad activa por defecto con valores
+        // sanos (HDR equilibrado + limpieza suave); bloom/motion blur OFF.
         assertEquals(BloomMode.OFF, flagshipHighHzCfg.bloomMode)
         assertEquals(MotionBlurMode.OFF, flagshipHighHzCfg.motionBlurMode)
         assertEquals(DlssMode.OFF, flagshipHighHzCfg.dlssMode)
-        assertEquals(HdrMode.OFF, flagshipHighHzCfg.hdrMode)
+        assertEquals(HdrMode.DYNAMIC, flagshipHighHzCfg.hdrMode)
+        assertEquals(DeblockMode.SOFT, flagshipHighHzCfg.deblockMode)
+        assertEquals(DebandMode.STANDARD, flagshipHighHzCfg.debandMode)
+        assertTrue(flagshipHighHzCfg.hdrColorConfig.saturation <= 1.08f)
+        assertTrue(flagshipHighHzCfg.hdrColorConfig.brightness <= 0.0f)
+        assertTrue(flagshipHighHzCfg.hdrColorConfig.highlightProtection >= 0.85f)
         assertEquals(DolbyAtmosMode.MOVIE, flagshipHighHzCfg.dolbyAtmosMode)
 
         val mainstreamHighHzCfg = VideoEnhancementMath.recommendedDefaultConfig(
@@ -123,7 +128,7 @@ class VideoEnhancementEngineTest {
         assertEquals(BloomMode.OFF, mainstreamHighHzCfg.bloomMode)
         assertEquals(MotionBlurMode.OFF, mainstreamHighHzCfg.motionBlurMode)
         assertEquals(DlssMode.OFF, mainstreamHighHzCfg.dlssMode)
-        assertEquals(HdrMode.OFF, mainstreamHighHzCfg.hdrMode)
+        assertEquals(HdrMode.DYNAMIC, mainstreamHighHzCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, mainstreamHighHzCfg.dolbyAtmosMode)
 
         val standardCfg = VideoEnhancementMath.recommendedDefaultConfig(maxDisplayRefreshHz = 60f, isLowEnd = false)
@@ -131,7 +136,7 @@ class VideoEnhancementEngineTest {
         assertEquals(BloomMode.OFF, standardCfg.bloomMode)
         assertEquals(MotionBlurMode.OFF, standardCfg.motionBlurMode)
         assertEquals(DlssMode.OFF, standardCfg.dlssMode)
-        assertEquals(HdrMode.OFF, standardCfg.hdrMode)
+        assertEquals(HdrMode.DYNAMIC, standardCfg.hdrMode)
         assertEquals(DolbyAtmosMode.MOVIE, standardCfg.dolbyAtmosMode)
 
         // Gama baja: sin interpolación ni efectos pesados por defecto
@@ -300,33 +305,30 @@ class VideoEnhancementEngineTest {
             compatTier = CompatTier.FLAGSHIP
         )
         assertEquals(FrameInterpolationMode.HZ_120, flagshipCfg.frameInterpolation)
-        // v1.1.0: pipeline limpio por defecto — solo interpolación, cero
-        // post-efectos (HDR/Bloom/DLSS quedaban lavando y endureciendo la
-        // imagen sin que el usuario los pidiera).
-        assertEquals(HdrMode.OFF, flagshipCfg.hdrMode)
+        // v1.2.1 Imagen Perfecta: interpola + HDR equilibrado + limpieza
+        // suave siempre activos por defecto (bloom/motion blur/DLSS OFF).
+        assertEquals(HdrMode.DYNAMIC, flagshipCfg.hdrMode)
         assertEquals(BloomMode.OFF, flagshipCfg.bloomMode)
         assertEquals(DlssMode.OFF, flagshipCfg.dlssMode)
         assertEquals(MotionBlurMode.OFF, flagshipCfg.motionBlurMode)
         assertEquals(DolbyAtmosMode.MOVIE, flagshipCfg.dolbyAtmosMode)
         assertTrue(flagshipCfg.hasActiveGlEffects)
         val flagshipEffects = VideoEnhancementMath.buildVideoEffects(flagshipCfg)
-        assertEquals(1, flagshipEffects.size)
-        assertTrue(flagshipEffects[0] is FrameInterpolationGlEffect)
+        assertTrue(flagshipEffects.any { it is FrameInterpolationGlEffect })
 
         val standardCfg = VideoEnhancementMath.recommendedDefaultConfig(
             maxDisplayRefreshHz = 60f,
             isLowEnd = false
         )
-        // Panel de 60 Hz: interpola a 60, sin blur ni DLSS por defecto
+        // Panel de 60 Hz: interpola a 60 + Imagen Perfecta, sin blur ni DLSS
         assertEquals(FrameInterpolationMode.HZ_60, standardCfg.frameInterpolation)
-        assertEquals(HdrMode.OFF, standardCfg.hdrMode)
+        assertEquals(HdrMode.DYNAMIC, standardCfg.hdrMode)
         assertEquals(BloomMode.OFF, standardCfg.bloomMode)
         assertEquals(DlssMode.OFF, standardCfg.dlssMode)
         assertEquals(MotionBlurMode.OFF, standardCfg.motionBlurMode)
         assertTrue(standardCfg.hasActiveGlEffects)
         val standardEffects = VideoEnhancementMath.buildVideoEffects(standardCfg)
-        assertEquals(1, standardEffects.size)
-        assertTrue(standardEffects[0] is FrameInterpolationGlEffect)
+        assertTrue(standardEffects.any { it is FrameInterpolationGlEffect })
     }
 
     @Test
@@ -778,11 +780,11 @@ class VideoEnhancementEngineTest {
             isLowEnd = false,
             compatTier = CompatTier.FLAGSHIP
         )
-        // v1.1.0: defaults neutros (sin FSR/Deblock/Deband activos) — la
-        // imagen se veía rara con ellos siempre encendidos.
+        // v1.2.1 Imagen Perfecta: CAS + limpieza SUAVE activos por defecto
+        // en flagship (antes neutros en v1.1.0 se sentían "muertos").
         assertEquals(UpscaleTechMode.CAS_CLASSIC, flagshipCfg.upscaleTech)
-        assertEquals(DeblockMode.OFF, flagshipCfg.deblockMode)
-        assertEquals(DebandMode.OFF, flagshipCfg.debandMode)
+        assertEquals(DeblockMode.SOFT, flagshipCfg.deblockMode)
+        assertEquals(DebandMode.STANDARD, flagshipCfg.debandMode)
 
         val lowEndCfg = VideoEnhancementMath.recommendedDefaultConfig(
             maxDisplayRefreshHz = 60f,
@@ -869,10 +871,13 @@ class VideoEnhancementEngineTest {
         assertEquals(DlssMode.QUALITY, sdResult.config.dlssMode)
         assertEquals(DeblockMode.STRONG, sdResult.config.deblockMode)
         assertEquals(DebandMode.CINEMA_DARK, sdResult.config.debandMode)
-        assertEquals(HdrMode.DYNAMIC, sdResult.config.hdrMode)
-        assertTrue(sdResult.config.hdrColorConfig.saturation >= 1.18f)
+        // v1.2.1: la calibración ya NO enciende HDR si el usuario lo apagó
+        // y capa la saturación (antes forzaba DYNAMIC + Color 120%).
+        assertEquals(HdrMode.OFF, sdResult.config.hdrMode)
+        assertTrue(sdResult.config.hdrColorConfig.saturation <= 1.08f)
+        assertTrue(sdResult.config.hdrColorConfig.brightness <= 0.0f)
+        assertTrue(sdResult.config.hdrColorConfig.highlightProtection >= 0.85f)
         assertTrue(sdResult.summaryLabel.contains("SD/Comprimido"))
-        assertTrue(sdResult.summaryLabel.contains("Color 120%"))
 
         // 2. Same SD stream on Low-End GPU -> stays safe with FSR Edge + DLSS Balanced + SOFT Deblock
         val sdLowEnd = VideoEnhancementMath.computeAutoVisualCalibration(
@@ -886,7 +891,7 @@ class VideoEnhancementEngineTest {
         assertEquals(DlssMode.BALANCED, sdLowEnd.config.dlssMode)
         assertEquals(DeblockMode.SOFT, sdLowEnd.config.deblockMode)
         assertEquals(DebandMode.CINEMA_DARK, sdLowEnd.config.debandMode)
-        assertTrue(sdLowEnd.config.hdrColorConfig.saturation >= 1.18f)
+        assertTrue(sdLowEnd.config.hdrColorConfig.saturation <= 1.08f)
 
         // 3. 1080p Anime vs Live-Action 1080p
         val anime1080 = VideoEnhancementMath.computeAutoVisualCalibration(
@@ -901,8 +906,10 @@ class VideoEnhancementEngineTest {
         )
         assertEquals(UpscaleTechMode.FSR_ULTRA, anime1080.config.upscaleTech)
         assertEquals(DeblockMode.SOFT, anime1080.config.deblockMode)
-        assertEquals(DebandMode.CINEMA_DARK, anime1080.config.debandMode)
-        assertTrue(anime1080.config.hdrColorConfig.saturation >= 1.22f)
+        // v1.2.1: en 1080p el deband se capa a STANDARD y la saturación a 1.12
+        assertEquals(DebandMode.STANDARD, anime1080.config.debandMode)
+        assertTrue(anime1080.config.hdrColorConfig.saturation <= 1.12f)
+        assertTrue(anime1080.config.hdrColorConfig.highlightProtection >= 0.85f)
         assertTrue(anime1080.summaryLabel.contains("Anime 1080p"))
 
         val movie1080 = VideoEnhancementMath.computeAutoVisualCalibration(
@@ -918,7 +925,7 @@ class VideoEnhancementEngineTest {
         assertEquals(UpscaleTechMode.FSR_EDGE, movie1080.config.upscaleTech)
         assertEquals(DeblockMode.OFF, movie1080.config.deblockMode)
         assertEquals(DebandMode.STANDARD, movie1080.config.debandMode)
-        assertTrue(movie1080.config.hdrColorConfig.saturation >= 1.14f)
+        assertTrue(movie1080.config.hdrColorConfig.saturation <= 1.08f)
 
         // 4. 4K UHD -> disables Deblock to preserve crisp natural film grain/detail
         val uhd4k = VideoEnhancementMath.computeAutoVisualCalibration(
@@ -932,7 +939,7 @@ class VideoEnhancementEngineTest {
         assertEquals(DlssMode.PERFORMANCE, uhd4k.config.dlssMode)
         assertEquals(DeblockMode.OFF, uhd4k.config.deblockMode)
         assertEquals(DebandMode.STANDARD, uhd4k.config.debandMode)
-        assertTrue(uhd4k.config.hdrColorConfig.saturation >= 1.12f)
+        assertTrue(uhd4k.config.hdrColorConfig.saturation <= 1.08f)
 
         // 5. Generic "HD" label without numeric pixels preserves existing DlssMode
         val genericHd = VideoEnhancementMath.computeAutoVisualCalibration(
@@ -945,7 +952,7 @@ class VideoEnhancementEngineTest {
         )
         assertEquals(DlssMode.PERFORMANCE, genericHd.config.dlssMode)
         assertEquals(UpscaleTechMode.FSR_EDGE, genericHd.config.upscaleTech)
-        assertTrue(genericHd.config.hdrColorConfig.saturation >= 1.16f)
+        assertTrue(genericHd.config.hdrColorConfig.saturation <= 1.08f)
 
         // 6. Manual mode preserves user settings without overriding
         val manualBase = VideoEnhancementConfig(
@@ -1303,6 +1310,42 @@ class VideoEnhancementEngineTest {
         assertTrue(LiveVideoEnhancementManager.currentSnapshot().dlss4kUpscale)
         LiveVideoEnhancementManager.syncFromConfig(VideoEnhancementConfig())
     }
+
+    @Test
+    fun autoCalibration_neverBurnsImage_capsAcrossTiersAndRespectsHdrOff() {
+        // v1.2.1: en NINGÚN tier la calibración automática puede quemar la
+        // imagen ni encender HDR si el usuario lo apagó.
+        val baseOff = VideoEnhancementConfig(
+            autoQualityCalibration = true,
+            hdrMode = HdrMode.OFF,
+            hdrColorConfig = HdrColorConfig(saturation = 1.0f, brightness = 0.0f, highlightProtection = 0.5f)
+        )
+        val scenarios = listOf(
+            Triple(480, 950_000, "SD comprimido"),
+            Triple(720, 2_500_000, "720p"),
+            Triple(1080, 6_000_000, "1080p"),
+            Triple(2160, 18_000_000, "4K")
+        )
+        for ((height, bitrate, label) in scenarios) {
+            val result = VideoEnhancementMath.computeAutoVisualCalibration(
+                baseConfig = baseOff,
+                sourceWidth = height * 16 / 9,
+                sourceHeight = height,
+                sourceBitrateBps = bitrate,
+                isLowEnd = false
+            )
+            val cfg = result.config
+            assertEquals("$label: HDR respeta OFF", HdrMode.OFF, cfg.hdrMode)
+            assertTrue("$label: saturación capada", cfg.hdrColorConfig.saturation <= 1.12f)
+            assertTrue("$label: brillo nunca positivo", cfg.hdrColorConfig.brightness <= 0.0f)
+            assertTrue("$label: altas luces protegidas", cfg.hdrColorConfig.highlightProtection >= 0.85f)
+            assertTrue("$label: headroom sano", cfg.hdrColorConfig.dynamicHeadroomStrength >= 0.85f)
+            assertTrue("$label: nitidez capada", cfg.liveTuning.dlssSharpness <= 0.55f)
+            assertTrue("$label: deblock capado", cfg.liveTuning.deblockStrength <= 0.6f)
+            assertTrue("$label: deband capado", cfg.liveTuning.debandStrength <= 0.5f)
+            if (height >= 1080) {
+                assertTrue("$label: sin deblock STRONG en HD+", cfg.deblockMode != DeblockMode.STRONG)
+            }
+        }
+    }
 }
-
-

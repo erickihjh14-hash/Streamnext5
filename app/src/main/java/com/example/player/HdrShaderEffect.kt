@@ -38,9 +38,9 @@ enum class HdrMode(
     DYNAMIC(
         label = "HDR Dinámico",
         shortLabel = "HDR",
-        contrastBoost = 0.28f,
-        shadowLift = 0.16f,
-        vibrance = 0.48f,
+        contrastBoost = 0.22f,
+        shadowLift = 0.14f,
+        vibrance = 0.30f,
         highlightHeadroom = 0.22f,
         description = "Realza el rango dinámico en tiempo real con sombras limpias, mapeo de tonos dinámico y color vivo natural."
     ),
@@ -125,14 +125,14 @@ data class HdrColorConfig(
     companion object {
         const val MIN_SATURATION = 0.50f
         const val MAX_SATURATION = 1.60f
-        const val DEFAULT_SATURATION = 1.16f
+        const val DEFAULT_SATURATION = 1.04f
 
         const val MIN_BRIGHTNESS = -0.25f
         const val MAX_BRIGHTNESS = 0.25f
-        const val DEFAULT_BRIGHTNESS = 0.01f
+        const val DEFAULT_BRIGHTNESS = 0.0f
 
-        const val DEFAULT_HIGHLIGHT_PROTECTION = 0.68f
-        const val DEFAULT_DYNAMIC_HEADROOM = 0.65f
+        const val DEFAULT_HIGHLIGHT_PROTECTION = 0.88f
+        const val DEFAULT_DYNAMIC_HEADROOM = 0.85f
     }
 }
 
@@ -145,12 +145,12 @@ enum class HdrColorPreset(
         label = "Equilibrado Vivo",
         shortLabel = "Equilibrado",
         config = HdrColorConfig(
-            saturation = 1.16f,
-            brightness = 0.01f,
-            highlightProtection = 0.68f,
+            saturation = 1.04f,
+            brightness = 0.0f,
+            highlightProtection = 0.88f,
             toneMappingFilter = HdrToneMappingFilter.FILMIC_ACES,
             dynamicToneMapping = true,
-            dynamicHeadroomStrength = 0.65f
+            dynamicHeadroomStrength = 0.85f
         )
     ),
     ANTI_BURN(

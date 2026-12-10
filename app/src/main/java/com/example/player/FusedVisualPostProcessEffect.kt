@@ -910,7 +910,7 @@ internal class FusedVisualPostProcessShaderProgram(
                     float lifted = clamp(luma + uHdrShadowLift * shadowMask * 0.45, 0.0, 1.0);
                     float centered = lifted - 0.48;
                     float sCurve = clamp(0.48 + centered * (1.0 + uHdrContrast * 1.08 * (1.0 - 1.75 * centered * centered)), 0.0, 1.0);
-                    float clarity = clamp((luma - localAvg) * (0.26 + 0.32 * uHdrContrast), -0.060, 0.060) * smoothstep(0.03, 0.14, luma);
+                    float clarity = clamp((luma - localAvg) * (0.26 + 0.32 * uHdrContrast), -0.035, 0.035) * smoothstep(0.03, 0.14, luma);
                     float preGamma = clamp(sCurve + clarity, 0.0, 1.0);
                     float expScale = clamp(1.08 + uColorBrightness * 1.25, 0.65, 1.44) * (1.0 - dynHazard * 0.09);
                     float targetLuma = preGamma * expScale;
@@ -928,12 +928,14 @@ internal class FusedVisualPostProcessShaderProgram(
                     float isSkin = smoothstep(0.03, 0.18, rgb.r - rgb.g) * smoothstep(0.02, 0.16, rgb.g - rgb.b);
                     float skinShield = 1.0 - 0.46 * isSkin;
                     float shadowSatGuard = smoothstep(0.016, 0.075, targetLuma);
-                    float hiSatGuard = 1.0 - 0.12 * smoothstep(0.90, 0.99, maxCh);
+                    float hiSatGuard = 1.0 - 0.55 * smoothstep(0.82, 1.0, maxCh);
                     float vib = clamp(uColorSaturation, 0.50, 1.60) *
                         (1.0 + uHdrVibrance * (0.64 + 0.60 * (1.0 - sat)) * skinShield * shadowSatGuard * hiSatGuard);
                     rgb = clamp(mix(vec3(calcLuma(rgb)), rgb, vib), 0.0, 1.0);
                 } else if (abs(uColorSaturation - 1.0) > 0.01) {
                     rgb = clamp(mix(vec3(calcLuma(rgb)), rgb, clamp(uColorSaturation, 0.50, 1.60)), 0.0, 1.0);
+                    float hiLuma = calcLuma(rgb);
+                    rgb = mix(vec3(hiLuma), rgb, 1.0 - 0.50 * smoothstep(0.82, 1.0, hiLuma));
                 }
 
                 // 3. Creamy Wide-Radius Micro-Halo Cinema Bloom (hardware bilinear 1/6 halo + crisp inner glow)
@@ -1261,7 +1263,7 @@ internal class FusedVisualPostProcessShaderProgram(
                     float centered = lifted - 0.48;
                     float sCurve = clamp(0.48 + centered * (1.0 + uHdrContrast * 1.08 * (1.0 - 1.75 * centered * centered)), 0.0, 1.0);
                     float rawClarity = (lC - localAvg) * (0.28 + 0.34 * uHdrContrast);
-                    float microClarity = clamp(rawClarity, -0.072, 0.072) * smoothstep(0.03, 0.14, lC);
+                    float microClarity = clamp(rawClarity, -0.040, 0.040) * smoothstep(0.03, 0.14, lC);
                     float preToneGamma = clamp(sCurve + microClarity, 0.0, 1.0);
 
                     float expScale = clamp(1.08 + uColorBrightness * 1.28, 0.62, 1.44) * (1.0 - dynHazard * 0.10);
@@ -1279,12 +1281,14 @@ internal class FusedVisualPostProcessShaderProgram(
                     float isSkinHue = smoothstep(0.03, 0.18, toned.r - toned.g) * smoothstep(0.02, 0.16, toned.g - toned.b);
                     float skinShield = 1.0 - 0.46 * isSkinHue;
                     float shadowSatGuard = smoothstep(0.016, 0.075, targetLuma);
-                    float highlightSatGuard = 1.0 - mix(0.06, 0.18, effectiveProtect) * smoothstep(0.90, 0.99, maxCh);
+                    float highlightSatGuard = 1.0 - mix(0.35, 0.60, effectiveProtect) * smoothstep(0.82, 1.0, maxCh);
                     float vibScale = clamp(uColorSaturation, 0.50, 1.60) *
                         (1.0 + uHdrVibrance * (0.68 + 0.62 * (1.0 - sat)) * skinShield * shadowSatGuard * highlightSatGuard);
                     rgb = clamp(mix(vec3(calcLuma(toned)), toned, vibScale), 0.0, 1.0);
                 } else if (abs(uColorSaturation - 1.0) > 0.01) {
                     rgb = clamp(mix(vec3(calcLuma(rgb)), rgb, clamp(uColorSaturation, 0.50, 1.60)), 0.0, 1.0);
+                    float hiLuma = calcLuma(rgb);
+                    rgb = mix(vec3(hiLuma), rgb, 1.0 - 0.50 * smoothstep(0.82, 1.0, hiLuma));
                 }
 
                 // 3. Creamy Wide-Radius Cinema Micro-Halo Bloom (1/6 hardware-filtered glow + crisp core)

@@ -6861,18 +6861,21 @@ private fun VideoEnhancementSettingsOverlay(
                                 isLowEnd = isLightweightGpuTier
                             )
                             onConfigChange(
+                                // Imagen Perfecta (v1.2.1): se aplica el default
+                                // recomendado COMPLETO, incluido el grado de
+                                // color sano (sat<=1.08, brillo<=0,
+                                // highlight>=0.85). Antes se preservaba el
+                                // color guardado y el quemado volvía.
                                 recommended.copy(
                                     aspectMode = config.aspectMode,
                                     dolbyAtmosMode = config.dolbyAtmosMode,
                                     resolutionPreference = config.resolutionPreference,
                                     playbackSpeed = config.playbackSpeed,
-                                    hdrColorConfig = config.hdrColorConfig,
-                                    interpolationMethod = config.interpolationMethod,
-                                    liveTuning = config.liveTuning
+                                    interpolationMethod = config.interpolationMethod
                                 )
                             )
                         },
-                        label = { Text("Automático") },
+                        label = { Text("✨ Imagen Perfecta") },
                         modifier = Modifier.testTag("simple_preset_auto")
                     )
                     FilterChip(
@@ -6916,7 +6919,7 @@ private fun VideoEnhancementSettingsOverlay(
                     )
                 }
                 Text(
-                    text = "Automático equilibra tu equipo, Fluido solo interpola frames y Original muestra el video tal cual viene.",
+                    text = "Imagen Perfecta equilibra tu equipo sin quemar (color natural, HDR suave y limpieza ligera), Fluido solo interpola frames y Original muestra el video tal cual viene.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.68f)
                 )

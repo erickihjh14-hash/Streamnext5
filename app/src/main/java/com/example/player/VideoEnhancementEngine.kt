@@ -638,6 +638,7 @@ object VideoEnhancementPreferences {
     private const val KEY_FLUID_LIGHT_DEFAULTS_V3 = "fluid_light_defaults_v3_restored"
     private const val KEY_AUTO_FSR_CLEAN_V4 = "auto_fsr_clean_defaults_v4_restored"
     private const val KEY_NEUTRAL_DEFAULTS_V6 = "neutral_postfx_defaults_v6_restored"
+    private const val KEY_PERFECT_IMAGE_DEFAULTS_V7 = "perfect_image_defaults_v7_restored"
     private const val LEGACY_KEY_USE_NON_GL_COMPAT = "use_non_gl_compat"
 
     fun load(
@@ -827,7 +828,39 @@ object VideoEnhancementPreferences {
         if (needsV6Neutralization) {
             prefs.edit().putBoolean(KEY_NEUTRAL_DEFAULTS_V6, true).apply()
         }
-        val loaded = if (needsV6Neutralization) {
+        // V7 (una vez, "Imagen Perfecta" v1.2.1): el usuario reportó imagen
+        // quemada con los defaults v1.1.0 (la calibración automática encendía
+        // HDR dinámico + saturación 1.2 + nitidez/deblock fuertes) y pidió las
+        // opciones de calidad ACTIVAS por defecto. Se aplica el preset sano:
+        // HDR equilibrado ON (no low-end), deblock/deband suaves, y el grado
+        // de color se capa a valores seguros (sat<=1.08, brillo<=0,
+        // highlightProtection>=0.85). Se respeta aspecto/audio/resolución.
+        val needsV7PerfectDefaults = !prefs.getBoolean(KEY_PERFECT_IMAGE_DEFAULTS_V7, false)
+        if (needsV7PerfectDefaults) {
+            prefs.edit().putBoolean(KEY_PERFECT_IMAGE_DEFAULTS_V7, true).apply()
+        }
+        val loaded = if (needsV7PerfectDefaults) {
+            val saneColor = assembledConfig.hdrColorConfig.copy(
+                saturation = minOf(assembledConfig.hdrColorConfig.saturation, 1.08f),
+                brightness = minOf(assembledConfig.hdrColorConfig.brightness, 0.0f),
+                highlightProtection = maxOf(assembledConfig.hdrColorConfig.highlightProtection, 0.85f),
+                dynamicHeadroomStrength = maxOf(assembledConfig.hdrColorConfig.dynamicHeadroomStrength, 0.85f)
+            ).normalized()
+            assembledConfig.copy(
+                bloomMode = BloomMode.OFF,
+                hdrMode = fallback.hdrMode,
+                hdrColorConfig = saneColor,
+                motionBlurMode = MotionBlurMode.OFF,
+                dlssMode = DlssMode.OFF,
+                deblockMode = fallback.deblockMode,
+                debandMode = fallback.debandMode,
+                liveTuning = assembledConfig.liveTuning.copy(
+                    deblockStrength = minOf(assembledConfig.liveTuning.deblockStrength, 0.6f),
+                    debandStrength = minOf(assembledConfig.liveTuning.debandStrength, 0.5f)
+                ).normalized(),
+                dlss4kUpscale = false
+            )
+        } else if (needsV6Neutralization) {
             assembledConfig.copy(
                 bloomMode = BloomMode.OFF,
                 hdrMode = HdrMode.OFF,
@@ -840,7 +873,7 @@ object VideoEnhancementPreferences {
         } else {
             assembledConfig
         }
-        if (needsV4AutoActivation || needsV6Neutralization) {
+        if (needsV4AutoActivation || needsV6Neutralization || needsV7PerfectDefaults) {
             save(context, loaded)
         } else {
             ColorToneManager.updateLiveColorConfig(loaded.hdrColorConfig)
@@ -927,17 +960,18 @@ object VideoEnhancementMath {
             maxDisplayRefreshHz >= 50f -> FrameInterpolationMode.HZ_60
             else -> FrameInterpolationMode.OFF
         }
-        // v1.1.0 REDISEÑO SIMPLE: todos los post-efectos APAGADOS por defecto.
-        // Antes HDR Dinámico + Deblock SOFT + Deband STANDARD + FSR Edge venían
-        // activos siempre y el usuario los sufría como "la imagen se ve rara":
-        // el tonemap lavaba el color, deblock/deband hervían detalle y el
-        // sharpen FSR+dLss duplicaba realce. La imagen tal cual viene del
-        // stream + interpolación MEMC es lo disfrutable; los efectos quedan
-        // disponibles solo si alguna vez se re-exponen en ajustes avanzados.
+        // v1.2.1 "IMAGEN PERFECTA" por defecto: calado de color sano (la
+        // calibración ya no quema: sat<=1.08, brillo<=0, highlight>=0.85) con
+        // las opciones de calidad ACTIVAS como pidió el usuario: interpolación
+        // MEMC a la cadencia del panel + HDR Dinámico equilibrado (suavizado)
+        // + deblock/deband SUAVES. Bloom y motion blur siguen OFF porque son
+        // los que más "raro" se perciben. En gama baja/TV legacy: pipeline
+        // limpio (sin HDR shader pesado ni limpieza) como antes.
+        val canUseHdr = compatTier != CompatTier.LEGACY_TV_OR_LOW_END && !isLowEnd
         val defaultBloom = BloomMode.OFF
         val defaultDlss = DlssMode.OFF
         val defaultMotionBlur = MotionBlurMode.OFF
-        val defaultHdr = HdrMode.OFF
+        val defaultHdr = if (canUseHdr) HdrMode.DYNAMIC else HdrMode.OFF
         val defaultAtmos = DolbyAtmosMode.MOVIE
 
         return VideoEnhancementConfig(
@@ -946,12 +980,17 @@ object VideoEnhancementMath {
             motionBlurMode = defaultMotionBlur,
             dlssMode = defaultDlss,
             hdrMode = defaultHdr,
+            hdrColorConfig = HdrColorConfig(),
+            liveTuning = LiveEnhancementTuning(
+                deblockStrength = 0.5f,
+                debandStrength = 0.45f
+            ).normalized(),
             dolbyAtmosMode = defaultAtmos,
             aspectMode = VideoAspectMode.FIT,
             playbackSpeed = 1.0f,
             upscaleTech = UpscaleTechMode.CAS_CLASSIC,
-            deblockMode = DeblockMode.OFF,
-            debandMode = DebandMode.OFF,
+            deblockMode = if (canUseHdr) DeblockMode.SOFT else DeblockMode.OFF,
+            debandMode = if (canUseHdr) DebandMode.STANDARD else DebandMode.OFF,
             autoQualityCalibration = true
         )
     }
@@ -1182,30 +1221,46 @@ object VideoEnhancementMath {
             }
         }
 
-        // Nitidez con techo en HD+: por encima de 0.82 el realce amplificaba
-        // bloques de compresión (pixelado). Y si el usuario tiene DLSS en OFF,
-        // el auto-calibrado ya no lo enciende a escondidas.
-        val cappedSharpness = if (effectiveHeight >= 720) minOf(targetSharpness, 0.6f) else targetSharpness
+        // v1.2.1 ANTI-QUEMADO: la calibración automática ya no impone valores
+        // agresivos. Topes duros en todos los tiers (saturación, brillo,
+        // nitidez, fuerzas de limpieza), HDR se RESPETA tal cual (si el
+        // usuario lo apagó, no se enciende), y la protección de altas luces
+        // sube a >=0.85 siempre. Deblock fuerte solo en SD; en HD+ se capa.
+        val cappedSaturation = minOf(targetSaturation, if (isAnime) 1.12f else 1.08f)
+        val cappedBrightness = targetBrightness.coerceIn(-0.02f, 0.0f)
+        val cappedSharpness = minOf(targetSharpness, 0.55f)
+        val cappedDeblockStrength = minOf(targetDeblockStrength, 0.6f)
+        val cappedDebandStrength = minOf(targetDebandStrength, 0.5f)
+        val finalDeblock = when {
+            targetDeblock == DeblockMode.STRONG && effectiveHeight > 720 -> DeblockMode.SOFT
+            targetDeblock == DeblockMode.STRONG && effectiveHeight >= 1080 -> DeblockMode.SOFT
+            else -> targetDeblock
+        }
+        val finalDeband = if (effectiveHeight >= 1080 && targetDeband == DebandMode.CINEMA_DARK) {
+            DebandMode.STANDARD
+        } else {
+            targetDeband
+        }
         val userDisabledDlss = baseConfig.dlssMode == DlssMode.OFF && !baseConfig.dlss4kUpscale
         val calibrated = baseConfig.copy(
-            hdrMode = if (baseConfig.hdrMode == HdrMode.OFF) HdrMode.DYNAMIC else baseConfig.hdrMode,
+            hdrMode = baseConfig.hdrMode,
             hdrColorConfig = baseConfig.hdrColorConfig.copy(
-                saturation = targetSaturation,
-                brightness = targetBrightness,
-                highlightProtection = minOf(baseConfig.hdrColorConfig.highlightProtection, 0.72f),
-                dynamicHeadroomStrength = minOf(baseConfig.hdrColorConfig.dynamicHeadroomStrength, 0.70f)
+                saturation = cappedSaturation,
+                brightness = cappedBrightness,
+                highlightProtection = maxOf(baseConfig.hdrColorConfig.highlightProtection, 0.85f),
+                dynamicHeadroomStrength = maxOf(baseConfig.hdrColorConfig.dynamicHeadroomStrength, 0.85f)
             ).normalized(),
             dlssMode = if (userDisabledDlss) DlssMode.OFF else targetDlss,
             upscaleTech = targetUpscale,
-            deblockMode = targetDeblock,
-            debandMode = targetDeband,
+            deblockMode = finalDeblock,
+            debandMode = finalDeband,
             liveTuning = baseConfig.liveTuning.copy(
                 dlssSharpness = if (userDisabledDlss) 0f else cappedSharpness,
-                deblockStrength = targetDeblockStrength,
-                debandStrength = targetDebandStrength
+                deblockStrength = cappedDeblockStrength,
+                debandStrength = cappedDebandStrength
             ).normalized()
         )
-        val satPct = (targetSaturation * 100f).roundToInt()
+        val satPct = (cappedSaturation * 100f).roundToInt()
         val cleanBadge = buildList {
             add(targetUpscale.shortLabel)
             if (targetDeblock != DeblockMode.OFF) add(targetDeblock.shortLabel)
