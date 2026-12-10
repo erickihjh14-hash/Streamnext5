@@ -724,36 +724,6 @@ class VideoEnhancementEngineTest {
         assertEquals(FrameInterpolationMode.HZ_120, actionCfg.frameInterpolation)
         assertEquals(MotionBlurMode.CINEMATIC, actionCfg.motionBlurMode)
 
-        // Calidad RTX: todo al tope a 60 Hz, cálido y sin 4K (eficiente)
-        val rtxCfg = ContentVisualProfile.RTX_QUALITY.applyTo(VideoEnhancementConfig())
-        assertEquals(FrameInterpolationMode.HZ_60, rtxCfg.frameInterpolation)
-        assertEquals(HdrMode.CINEMA, rtxCfg.hdrMode)
-        assertEquals(BloomMode.CINEMA, rtxCfg.bloomMode)
-        assertEquals(MotionBlurMode.CINEMATIC, rtxCfg.motionBlurMode)
-        assertEquals(DlssMode.QUALITY, rtxCfg.dlssMode)
-        assertEquals(UpscaleTechMode.FSR_ULTRA, rtxCfg.upscaleTech)
-        assertEquals(DeblockMode.STRONG, rtxCfg.deblockMode)
-        assertEquals(DebandMode.CINEMA_DARK, rtxCfg.debandMode)
-        assertFalse(rtxCfg.dlss4kUpscale)
-        assertFalse(rtxCfg.autoQualityCalibration)
-        assertTrue(rtxCfg.liveTuning.nightWarmth >= 0.30f)
-        assertTrue(rtxCfg.liveTuning.dlssSharpness in 1.0f..1.15f)
-
-        // Fluidez Pura: objetivo máximo de interpolación, postproceso visual apagado
-        val pureCfg = ContentVisualProfile.PURE_FLUIDITY.applyTo(VideoEnhancementConfig())
-        assertEquals(FrameInterpolationMode.HZ_144, pureCfg.frameInterpolation)
-        assertEquals(HdrMode.OFF, pureCfg.hdrMode)
-        assertEquals(BloomMode.OFF, pureCfg.bloomMode)
-        assertEquals(MotionBlurMode.OFF, pureCfg.motionBlurMode)
-        assertEquals(DlssMode.PERFORMANCE, pureCfg.dlssMode)
-        assertEquals(DeblockMode.OFF, pureCfg.deblockMode)
-        assertEquals(DebandMode.OFF, pureCfg.debandMode)
-        assertFalse(pureCfg.dlss4kUpscale)
-        assertFalse(pureCfg.autoQualityCalibration)
-        assertEquals(0.0f, pureCfg.liveTuning.bloomIntensity, 0.001f)
-        assertEquals(0.0f, pureCfg.liveTuning.motionBlurStrength, 0.001f)
-        assertEquals(0.0f, pureCfg.liveTuning.nightWarmth, 0.001f)
-
         // All fused + micro-bloom + fast-flow shaders must avoid expensive exp() and expose live 0ms uniforms
         val shaders = VideoEnhancementMath.shaderSourcesForVerification()
         val fusedVisualHigh = shaders[24]

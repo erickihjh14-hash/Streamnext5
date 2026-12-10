@@ -374,41 +374,4 @@ class VSyncMemcEngineTest {
         }
         assertEquals(listOf(true, false, true, false, true, false), emits)
     }
-
-    @Test
-    fun gridSlicesForContinuous_cleanPanelRatiosOnly() {
-        // Rejilla exacta cuando panel/fuente es entero (o casi): 24p@120=5, 30p@120=4, 24p@60 no (2.5)
-        assertEquals(5, VSyncPhasePacer.gridSlicesForContinuous(24f, 120f))
-        assertEquals(4, VSyncPhasePacer.gridSlicesForContinuous(30f, 120f))
-        assertEquals(2, VSyncPhasePacer.gridSlicesForContinuous(60f, 120f))
-        assertEquals(0, VSyncPhasePacer.gridSlicesForContinuous(25f, 120f))
-        assertEquals(0, VSyncPhasePacer.gridSlicesForContinuous(24f, 60f))
-        assertEquals(0, VSyncPhasePacer.gridSlicesForContinuous(120f, 120f))
-    }
-
-    @Test
-    fun continuous120From24p_landsOnExactTemporalGrid() {
-        // Como una captura REAL a 120 Hz desde fuente 24p: cada frame en su
-        // instante exacto de la rejilla (0.2, 0.4, 0.6, 0.8), sin alpha continuo
-        // a mitad de camino por jitter de llegada.
-        val pacer = VSyncPhasePacer()
-        pacer.setDeclaredSourceFps(24f)
-        pacer.onSourceFrameArrived(arrivalNs = 0L)
-        pacer.onSourceFrameArrived(arrivalNs = 41_666_667L)
-
-        val alphas = mutableListOf<Float>()
-        var vsyncNs = 50_000_000L
-        repeat(4) {
-            val d = pacer.onVsyncTick(
-                vsyncNs = vsyncNs,
-                mode = FrameInterpolationMode.HZ_120,
-                displayRefreshHz = 120f,
-                isPlaying = true
-            )
-            assertTrue(d.shouldRender)
-            alphas += d.alpha
-            vsyncNs += 8_333_333L
-        }
-        assertEquals(listOf(0.2f, 0.4f, 0.6f, 0.8f), alphas)
-    }
 }

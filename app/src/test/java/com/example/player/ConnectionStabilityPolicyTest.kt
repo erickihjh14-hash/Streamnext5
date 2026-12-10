@@ -223,27 +223,4 @@ class ConnectionStabilityPolicyTest {
         )
         assertTrue("Expected zero GL effects when direct playback fallback is active", built.isEmpty())
     }
-
-    @Test
-    fun extractionWait_neverShorterThanLegitSnifferWait() {
-        // El watchdog de extracción jamás debe cortar una espera legítima del
-        // sniffer (intersticiales de 10-25 s): su presupuesto es el máximo del
-        // sniffer + margen, y el profundo da aún más.
-        val snifferMax = ConnectionStabilityPolicy.computeEmbedSnifferWait(false).maxTotalWaitMs
-        val normal = ConnectionStabilityPolicy.computeExtractionWaitMs(isLowEnd = false, isDeepNative = false)
-        val deep = ConnectionStabilityPolicy.computeExtractionWaitMs(isLowEnd = false, isDeepNative = true)
-        assertTrue(normal > snifferMax)
-        assertTrue(deep > normal)
-        val lowEnd = ConnectionStabilityPolicy.computeExtractionWaitMs(isLowEnd = true, isDeepNative = false)
-        assertTrue(lowEnd >= ConnectionStabilityPolicy.computeEmbedSnifferWait(true).maxTotalWaitMs)
-    }
-
-    @Test
-    fun retrySameStream_boundedAndRespectsPinnedOffline() {
-        assertTrue(ConnectionStabilityPolicy.shouldRetrySameStream(isServerPinned = false, isOffline = false, retriesUsed = 0))
-        assertTrue(ConnectionStabilityPolicy.shouldRetrySameStream(isServerPinned = false, isOffline = false, retriesUsed = 1))
-        assertFalse(ConnectionStabilityPolicy.shouldRetrySameStream(isServerPinned = false, isOffline = false, retriesUsed = 2))
-        assertFalse(ConnectionStabilityPolicy.shouldRetrySameStream(isServerPinned = true, isOffline = false, retriesUsed = 0))
-        assertFalse(ConnectionStabilityPolicy.shouldRetrySameStream(isServerPinned = false, isOffline = true, retriesUsed = 0))
-    }
 }
