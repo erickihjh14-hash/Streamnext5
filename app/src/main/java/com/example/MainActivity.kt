@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -150,6 +153,8 @@ private data class BookmarkDraft(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Guardián de crash: guarda el diagnóstico y reinicia sola la app.
+        com.example.core.CrashGuard.install(this)
         configureAppCheck(this, intent)
         CineHubImageLoader.installIfNeeded(this)
         com.example.core.AppPerformanceManager.init(this)
@@ -215,6 +220,46 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
     val user = currentUser
     var localSession by remember { mutableStateOf(LocalSessionStore.load(context)) }
     var skipAutoSignIn by remember { mutableStateOf(false) }
+
+    // Diagnóstico del último cierre inesperado (si lo hubo): se muestra una sola
+    // vez tras el reinicio automático para poder copiarlo y corregirlo.
+    var crashReportText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        com.example.core.CrashGuard.markHealthyStart(context)
+        crashReportText = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            com.example.core.CrashGuard.consumePendingReport(context)
+        }
+    }
+    val crashReport = crashReportText
+    if (crashReport != null) {
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { crashReportText = null },
+            title = { Text("La app se cerró inesperadamente") },
+            text = {
+                Column {
+                    Text("Reiniciamos automáticamente. Si vuelve a pasar, copia este diagnóstico y compártelo para corregirlo:")
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(
+                            text = crashReport.take(4_000),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(crashReport))
+                    crashReportText = null
+                }) { Text("Copiar diagnóstico") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { crashReportText = null }) { Text("Cerrar") }
+            }
+        )
+    }
 
     CompositionLocalProvider(com.example.core.LocalUiPerformanceState provides uiPerfState) {
         when {

@@ -1093,7 +1093,7 @@ fun NativePlayerScreen(
             else -> maxOf(
                 resumePositionMs,
                 lastHealthyPositionMs,
-                activeExoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L,
+                runCatching { activeExoPlayer?.currentPosition }.getOrNull()?.coerceAtLeast(0L) ?: 0L,
                 currentPosMs
             )
         }
@@ -1435,6 +1435,12 @@ fun NativePlayerScreen(
         var stallTicks = 0
         var lastBufferedPosMs = -1L
         var lastTotalBufferedMs = -1L
+        // Anti-congelamiento: video "reproduciendo" con la posición clavada
+        // (stall del decoder con búfer por delante). Nudges de seek acotados y,
+        // si el frame no vuelve, escalación normal al siguiente nivel/servidor.
+        var lastFreezePosMs = -1L
+        var freezeTicks = 0
+        var freezeEscalations = 0
         while (true) {
             delay(1_000L)
             // Nunca tumbar la app desde el vigilante: cualquier lectura sobre un
@@ -1449,6 +1455,40 @@ fun NativePlayerScreen(
                 continue
             }
             val player = activeExoPlayer ?: continue
+            // --- Anti-congelamiento de video (posición clavada reproduciendo) ---
+            run {
+                val freezePos = runCatching { player.currentPosition }.getOrDefault(-1L)
+                val freezeDur = runCatching { player.duration }.getOrDefault(-1L)
+                val wantsPlay = runCatching { player.playWhenReady }.getOrDefault(false)
+                val nearEnd = freezeDur > 0L && freezePos >= freezeDur - 1_500L
+                if (isCurrentUrlReady && !isBuffering && wantsPlay && freezePos >= 0L && !nearEnd) {
+                    if (freezePos == lastFreezePosMs) {
+                        freezeTicks++
+                        if (freezeTicks >= 5) {
+                            freezeTicks = 0
+                            freezeEscalations++
+                            if (freezeEscalations <= 2) {
+                                runCatching { player.seekTo(freezePos + 1L) }
+                            } else {
+                                advanceToNextServer(
+                                    failedUrl = stallTargetUrl,
+                                    errorReason = "El video se congeló en ${currentStream.label} y no volvió a avanzar.",
+                                    preservePositionMs = freezePos
+                                )
+                                return@LaunchedEffect
+                            }
+                            lastFreezePosMs = -1L
+                        }
+                    } else {
+                        lastFreezePosMs = freezePos
+                        freezeTicks = 0
+                        freezeEscalations = 0
+                    }
+                } else {
+                    lastFreezePosMs = -1L
+                    freezeTicks = 0
+                }
+            }
             val bufferedPos = runCatching { player.bufferedPosition }.getOrDefault(-1L)
             val totalBuffered = runCatching { player.totalBufferedDuration }.getOrDefault(-1L)
             val currentPos = runCatching { player.currentPosition }.getOrDefault(-1L)
@@ -1518,6 +1558,17 @@ fun NativePlayerScreen(
         if (!allowPrefetch) return@LaunchedEffect
         delay(5_000L)
         if (!isCurrentUrlReady || capturedDirectUrl == null) return@LaunchedEffect
+        // Compuerta de holgura: solo pre-resolver con búfer por delante de sobra
+        // (>=20 s); si va justo, la red/CPU se concentra en lo que suena y se
+        // reintenta en el siguiente ciclo del efecto. Con >=60 s se preparan 2.
+        val aheadNowMs = runCatching {
+            val p = activeExoPlayer ?: return@runCatching -1L
+            val buffered = p.bufferedPosition
+            val pos = p.currentPosition
+            if (buffered >= 0L && pos >= 0L) buffered - pos else -1L
+        }.getOrDefault(-1L)
+        if (aheadNowMs in 0..<20_000L) return@LaunchedEffect
+        val prefetchCount = if (aheadNowMs >= 60_000L || aheadNowMs < 0L) 2 else 1
         val fetcher = DefaultWebPageFetcher(context.applicationContext)
         val extractor = VideoStreamExtractor(fetcher)
         // Foto fija de las opciones (la sesión puede refrescarse mientras tanto).
@@ -1527,7 +1578,7 @@ fun NativePlayerScreen(
             .sortedByDescending { idx ->
                 NativeMediaIntegrityGuard.classifyStreamLanguage(streamsSnapshot[idx]).rank
             }
-            .take(2)
+            .take(prefetchCount)
             .mapNotNull { idx -> streamsSnapshot.getOrNull(idx) }
         for (candidate in nextCandidates) {
             if (runCatching { ResolvedStreamCache.get(candidate.url).isNotEmpty() }.getOrDefault(false)) continue
