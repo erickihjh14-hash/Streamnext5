@@ -1223,6 +1223,71 @@ object PresetSources {
             description = "Lista abierta de canales en vivo de Plex en español.",
             accentHex = "#10B981",
             defaultEnabled = true
+        ),
+        // v1.5 (verificadas en vivo 2026-12: HTTP 200 + contenido real):
+        // listas M3U gratuitas oficiales de cada plataforma (FAST).
+        PresetStreamingProvider(
+            id = "preset_pluto_mx",
+            name = "Pluto TV México",
+            url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_mx.m3u",
+            category = SourceCategory.LIVE.label,
+            description = "Canales de cine, series y TV de Pluto TV México en español.",
+            accentHex = "#F59E0B",
+            defaultEnabled = true
+        ),
+        PresetStreamingProvider(
+            id = "preset_pluto_us",
+            name = "Pluto TV EE. UU. (cine)",
+            url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_us.m3u",
+            category = SourceCategory.LIVE.label,
+            description = "Canales de películas y series de Pluto TV EE. UU., mucho cine en inglés/HD.",
+            accentHex = "#EC4899",
+            defaultEnabled = true
+        ),
+        PresetStreamingProvider(
+            id = "preset_pluto_ar",
+            name = "Pluto TV Argentina",
+            url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_ar.m3u",
+            category = SourceCategory.LIVE.label,
+            description = "Canales de Pluto TV Argentina en español.",
+            accentHex = "#06B6D4",
+            defaultEnabled = true
+        ),
+        PresetStreamingProvider(
+            id = "preset_plex_mx",
+            name = "Plex TV México M3U",
+            url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plex_mx.m3u",
+            category = SourceCategory.LIVE.label,
+            description = "Canales en vivo de Plex para México en español.",
+            accentHex = "#EAB308",
+            defaultEnabled = true
+        ),
+        PresetStreamingProvider(
+            id = "preset_tubi_m3u",
+            name = "Tubi M3U",
+            url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/tubi_all.m3u",
+            category = SourceCategory.LIVE.label,
+            description = "Canales gratuitos de Tubi: cine y series en HD.",
+            accentHex = "#8B5CF6",
+            defaultEnabled = true
+        ),
+        PresetStreamingProvider(
+            id = "preset_roku_m3u",
+            name = "Roku Channel M3U",
+            url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/roku_all.m3u",
+            category = SourceCategory.LIVE.label,
+            description = "Cine y series gratuitos de Roku Channel en streaming directo.",
+            accentHex = "#10B981",
+            defaultEnabled = true
+        ),
+        PresetStreamingProvider(
+            id = "preset_samsung_us",
+            name = "Samsung TV Plus EE. UU.",
+            url = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_us.m3u",
+            category = SourceCategory.LIVE.label,
+            description = "Canales FAST de Samsung TV Plus EE. UU.: cine, series y deportes.",
+            accentHex = "#38BDF8",
+            defaultEnabled = true
         )
     )
 

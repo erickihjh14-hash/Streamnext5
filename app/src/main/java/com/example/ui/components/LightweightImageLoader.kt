@@ -68,7 +68,9 @@ object CineHubImageLoader {
                 }
                 .allowHardware(useHardwareBitmaps)
                 .allowRgb565(profile.allowRgb565Bitmaps)
-                .crossfade(false)
+                // v1.4: crossfade corto en equipos capaces (la
+                // aparición de pósters deja de ser un parpadeo).
+                .crossfade(if (profile.isLowEnd) 0 else 180)
                 .respectCacheHeaders(false)
                 .build()
             Coil.setImageLoader(loader)

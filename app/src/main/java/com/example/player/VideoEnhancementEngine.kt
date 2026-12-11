@@ -624,6 +624,7 @@ object VideoEnhancementPreferences {
     private const val KEY_TUNE_BLOOM_THRESHOLD_OFFSET = "live_tune_bloom_threshold_offset"
     private const val KEY_TUNE_DLSS_SHARPNESS = "live_tune_dlss_sharpness"
     private const val KEY_TUNE_NIGHT_WARMTH = "live_tune_night_warmth"
+    private const val KEY_PLAYBACK_SPEED = "playback_speed_remembered"
     private const val KEY_UPSCALE_TECH = "upscale_tech_mode"
     private const val KEY_DEBLOCK_MODE = "deblock_mode"
     private const val KEY_DEBAND_MODE = "deband_mode"
@@ -796,6 +797,9 @@ object VideoEnhancementPreferences {
         val effectiveDeband = if (needsV4AutoActivation) fallback.debandMode else (savedDeband ?: fallback.debandMode)
 
         val savedDlss4kUpscale = prefs.getBoolean(KEY_DLSS_4K_UPSCALE, false)
+        // v1.4: la velocidad elegida se recuerda (antes load la forzaba a
+        // 1.0 y el usuario la perdía en cada reinicio de la app).
+        val savedPlaybackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
 
         val assembledConfig = VideoEnhancementConfig(
             frameInterpolation = if (needsV5InterpMigration) fallback.frameInterpolation
@@ -809,7 +813,7 @@ object VideoEnhancementPreferences {
             dolbyAtmosMode = savedAtmos ?: fallback.dolbyAtmosMode,
             aspectMode = savedAspect ?: fallback.aspectMode,
             resolutionPreference = savedRes ?: fallback.resolutionPreference,
-            playbackSpeed = 1.0f,
+            playbackSpeed = savedPlaybackSpeed,
             upscaleTech = effectiveUpscale,
             deblockMode = effectiveDeblock,
             debandMode = effectiveDeband,
@@ -914,6 +918,7 @@ object VideoEnhancementPreferences {
             .putBoolean(KEY_HDR_DYNAMIC_TONE_MAPPING, cleanColor.dynamicToneMapping)
             .putFloat(KEY_HDR_DYNAMIC_HEADROOM, cleanColor.dynamicHeadroomStrength)
             .putFloat(KEY_TUNE_BLUR_STRENGTH, cleanTuning.motionBlurStrength)
+            .putFloat(KEY_PLAYBACK_SPEED, config.playbackSpeed.coerceIn(0.5f, 2.0f))
             .putFloat(KEY_TUNE_BLOOM_INTENSITY, cleanTuning.bloomIntensity)
             .putFloat(KEY_TUNE_BLOOM_THRESHOLD_OFFSET, cleanTuning.bloomThresholdOffset)
             .putFloat(KEY_TUNE_DLSS_SHARPNESS, cleanTuning.dlssSharpness)

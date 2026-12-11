@@ -125,8 +125,158 @@ object PresetExternalAddons {
             supportsMeta = false,
             supportsStreams = true,
             accentHex = "#06B6D4"
+        ),
+        ExternalAddonConfig(
+            id = "iptv_org_co",
+            name = "IPTV-Org · Colombia",
+            baseUrl = "https://iptv-org.github.io/iptv/countries/co.m3u",
+            manifestUrl = "https://iptv-org.github.io/iptv/countries/co.m3u",
+            type = ExternalAddonType.M3U_PLAYLIST,
+            version = "M3U",
+            description = "Canales IPTV públicos de Colombia (iptv-org).",
+            supportsCatalog = true,
+            supportsSearch = true,
+            supportsMeta = false,
+            supportsStreams = true,
+            accentHex = "#F59E0B"
+        ),
+        ExternalAddonConfig(
+            id = "iptv_org_ar",
+            name = "IPTV-Org · Argentina",
+            baseUrl = "https://iptv-org.github.io/iptv/countries/ar.m3u",
+            manifestUrl = "https://iptv-org.github.io/iptv/countries/ar.m3u",
+            type = ExternalAddonType.M3U_PLAYLIST,
+            version = "M3U",
+            description = "Canales IPTV públicos de Argentina (iptv-org).",
+            supportsCatalog = true,
+            supportsSearch = true,
+            supportsMeta = false,
+            supportsStreams = true,
+            accentHex = "#06B6D4"
+        ),
+        ExternalAddonConfig(
+            id = "iptv_org_cl",
+            name = "IPTV-Org · Chile",
+            baseUrl = "https://iptv-org.github.io/iptv/countries/cl.m3u",
+            manifestUrl = "https://iptv-org.github.io/iptv/countries/cl.m3u",
+            type = ExternalAddonType.M3U_PLAYLIST,
+            version = "M3U",
+            description = "Canales IPTV públicos de Chile (iptv-org).",
+            supportsCatalog = true,
+            supportsSearch = true,
+            supportsMeta = false,
+            supportsStreams = true,
+            accentHex = "#10B981"
+        ),
+        ExternalAddonConfig(
+            id = "iptv_org_pe",
+            name = "IPTV-Org · Perú",
+            baseUrl = "https://iptv-org.github.io/iptv/countries/pe.m3u",
+            manifestUrl = "https://iptv-org.github.io/iptv/countries/pe.m3u",
+            type = ExternalAddonType.M3U_PLAYLIST,
+            version = "M3U",
+            description = "Canales IPTV públicos de Perú (iptv-org).",
+            supportsCatalog = true,
+            supportsSearch = true,
+            supportsMeta = false,
+            supportsStreams = true,
+            accentHex = "#8B5CF6"
+        ),
+        // v1.5 verificado en vivo: 2190 canales, listas FAST curadas.
+        ExternalAddonConfig(
+            id = "free_tv_global",
+            name = "Free-TV · Global",
+            baseUrl = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+            manifestUrl = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+            type = ExternalAddonType.M3U_PLAYLIST,
+            version = "M3U",
+            description = "Lista pública Free-TV con más de 2000 canales gratuitos verificados (deportes, cine, noticias).",
+            supportsCatalog = true,
+            supportsSearch = true,
+            supportsMeta = false,
+            supportsStreams = true,
+            accentHex = "#06B6D4"
         )
     )
+
+    /**
+     * v1.5 — Catálogo de addons OPCIONALES (verificados en vivo con su
+     * manifest/lista real). NO se instalan solos: el usuario los ve en el
+     * panel de Fuentes → Addons y elige cuáles agregar con el botón Instalar.
+     * Así el catálogo crece sin llenar la búsqueda de proveedores que el
+     * usuario no pidió (p. ej. Jackettio requiere su propio Jackett/Debrid).
+     */
+    val catalogAddons: List<ExternalAddonConfig> = buildList {
+        add(
+            ExternalAddonConfig(
+                id = "aiostreams_elfhosted",
+                name = "AIOStreams",
+                baseUrl = "https://aiostreams.elfhosted.com",
+                manifestUrl = "https://aiostreams.elfhosted.com/manifest.json",
+                type = ExternalAddonType.STREMIO_JSON,
+                version = "1.0",
+                description = "Agregador todo-en-uno de streams (torrent/debrid/IPTV) de ElfHosted.",
+                supportsCatalog = false,
+                supportsSearch = false,
+                supportsMeta = false,
+                supportsStreams = true,
+                accentHex = "#F59E0B"
+            )
+        )
+        add(
+            ExternalAddonConfig(
+                id = "jackettio_elfhosted",
+                name = "Jackettio ElfHosted",
+                baseUrl = "https://jackettio.elfhosted.com",
+                manifestUrl = "https://jackettio.elfhosted.com/manifest.json",
+                type = ExternalAddonType.STREMIO_JSON,
+                version = "1.7.0",
+                description = "Streams via Jackett + Debrid. Solo util si configuras tu Jackett/Debrid.",
+                supportsCatalog = false,
+                supportsSearch = false,
+                supportsMeta = false,
+                supportsStreams = true,
+                accentHex = "#10B981"
+            )
+        )
+        for (code in listOf("uy", "ve", "ec", "bo", "py", "gt", "do", "cr")) {
+            add(
+                ExternalAddonConfig(
+                    id = "iptv_org_$code",
+                    name = "IPTV-Org " + code.uppercase(),
+                    baseUrl = "https://iptv-org.github.io/iptv/countries/$code.m3u",
+                    manifestUrl = "https://iptv-org.github.io/iptv/countries/$code.m3u",
+                    type = ExternalAddonType.M3U_PLAYLIST,
+                    version = "M3U",
+                    description = "Canales IPTV publicos verificados (iptv-org), pais $code.",
+                    supportsCatalog = true,
+                    supportsSearch = true,
+                    supportsMeta = false,
+                    supportsStreams = true,
+                    accentHex = "#8B5CF6"
+                )
+            )
+        }
+        for (category in listOf("series", "sports", "news")) {
+            add(
+                ExternalAddonConfig(
+                    id = "iptv_org_cat_$category",
+                    name = "IPTV-Org Categoria $category",
+                    baseUrl = "https://iptv-org.github.io/iptv/categories/$category.m3u",
+                    manifestUrl = "https://iptv-org.github.io/iptv/categories/$category.m3u",
+                    type = ExternalAddonType.M3U_PLAYLIST,
+                    version = "M3U",
+                    description = "Canales IPTV publicos verificados por categoria $category (iptv-org).",
+                    supportsCatalog = true,
+                    supportsSearch = true,
+                    supportsMeta = false,
+                    supportsStreams = true,
+                    accentHex = "#EC4899"
+                )
+            )
+        }
+    }
+
 
     private fun normalizedUrl(url: String): String =
         url.trim().trimEnd('/').lowercase()

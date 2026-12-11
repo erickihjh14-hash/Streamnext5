@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.data.PresetSources
 import com.example.data.addons.PresetExternalAddons
 import com.example.data.extractor.VideoStreamExtractor
 import com.example.data.model.ExtractedStream
@@ -51,9 +52,39 @@ class QualityFirstRankingTest {
         val ids = PresetExternalAddons.addons.map { it.id }
         assertTrue("iptv_org_es" in ids)
         assertTrue("iptv_org_us" in ids)
+        // v1.4: más países LATAM con el mismo patrón verificado de iptv-org.
+        assertTrue("iptv_org_co" in ids)
+        assertTrue("iptv_org_ar" in ids)
+        assertTrue("iptv_org_cl" in ids)
+        assertTrue("iptv_org_pe" in ids)
         // Sin duplicados por id o URL normalizada.
         assertEquals(ids.size, ids.distinct().size)
         val manifests = PresetExternalAddons.addons.map { it.manifestUrl.lowercase().trimEnd('/') }
         assertEquals(manifests.size, manifests.distinct().size)
+    }
+
+    @Test
+    fun catalogV15_optionalAddonsAreNotAutoInstalledAndNewVerifiedSitesExist() {
+        // v1.5: el catálogo elegible NO viene en los presets automáticos.
+        val autoIds = PresetExternalAddons.addons.map { it.id }.toSet()
+        val catalogIds = PresetExternalAddons.catalogAddons.map { it.id }
+        assertTrue(catalogIds.contains("aiostreams_elfhosted"))
+        assertTrue(catalogIds.contains("jackettio_elfhosted"))
+        assertTrue(catalogIds.contains("iptv_org_uy"))
+        assertTrue(catalogIds.contains("iptv_org_cat_series"))
+        assertTrue("aiostreams_elfhosted" !in autoIds)
+        assertTrue("free_tv_global" in autoIds)
+        // Sin duplicados dentro del catálogo ni contra los automáticos.
+        assertEquals(catalogIds.size, catalogIds.distinct().size)
+        assertTrue(catalogIds.none { it in autoIds })
+        // Sitios/listas M3U nuevos verificados en vivo (HTTP 200).
+        val siteIds = PresetSources.presetProviders.map { it.id }.toSet()
+        assertTrue("preset_pluto_mx" in siteIds)
+        assertTrue("preset_pluto_us" in siteIds)
+        assertTrue("preset_tubi_m3u" in siteIds)
+        assertTrue("preset_roku_m3u" in siteIds)
+        assertTrue("preset_plex_mx" in siteIds)
+        val urls = PresetSources.presetProviders.map { it.url }
+        assertEquals(urls.size, urls.distinct().size)
     }
 }

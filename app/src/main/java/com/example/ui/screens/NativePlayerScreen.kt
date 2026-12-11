@@ -114,6 +114,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -418,6 +419,19 @@ fun NativePlayerScreen(
     }
 
     var autoAdvancedForEpisode by remember(episodeSessionKey) { mutableStateOf(false) }
+    // v1.4 estilo Netflix: al terminar el episodio no salta al instante;
+    // muestra una tarjeta con cuenta regresiva de 8 s para ver el siguiente
+    // o cancelarlo (ver overlay "Siguiente episodio" más abajo).
+    var nextEpisodeCountdown by remember(episodeSessionKey) { mutableStateOf(false) }
+    LaunchedEffect(nextEpisodeCountdown) {
+        if (nextEpisodeCountdown) {
+            kotlinx.coroutines.delay(8_000L)
+            if (nextEpisodeCountdown) {
+                nextEpisodeCountdown = false
+                onNextEpisode?.invoke()
+            }
+        }
+    }
 
     var capturedDirectUrl by remember(activeStreamKey) {
         mutableStateOf(
@@ -2613,7 +2627,7 @@ fun NativePlayerScreen(
                                     !autoAdvancedForEpisode
                                 ) {
                                     autoAdvancedForEpisode = true
-                                    onNextEpisode()
+                                    nextEpisodeCountdown = true
                                 }
                             }
                         }
@@ -5455,6 +5469,48 @@ fun NativePlayerScreen(
                     .align(Alignment.CenterEnd)
                     .padding(16.dp)
             )
+        }
+
+        if (!isMinimized && nextEpisodeCountdown && session.hasNextEpisode) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
+                    .testTag("next_episode_countdown_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Siguiente episodio en 8 s",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Reproduciendo automáticamente…",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            nextEpisodeCountdown = false
+                            onNextEpisode?.invoke()
+                        },
+                        modifier = Modifier.testTag("next_episode_play_now")
+                    ) { Text("Ver ahora", color = Color(0xFF7DD3FC)) }
+                    TextButton(
+                        onClick = { nextEpisodeCountdown = false },
+                        modifier = Modifier.testTag("next_episode_cancel")
+                    ) { Text("Cancelar", color = Color.White.copy(alpha = 0.8f)) }
+                }
+            }
         }
 
         if (!isMinimized && showQuickTracksSheet) {

@@ -35,7 +35,7 @@ data class LoadControlSpec(
     val bufferForPlaybackMs: Int,
     val bufferForPlaybackAfterRebufferMs: Int,
     val targetBufferBytes: Int,
-    val backBufferMs: Int = 5_000
+    val backBufferMs: Int = 30_000
 )
 
 object PlaybackBufferPolicy {

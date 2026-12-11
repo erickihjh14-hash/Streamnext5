@@ -66,6 +66,7 @@ import com.example.core.SourceHealthState
 import com.example.data.addons.AddonInstallState
 import com.example.data.addons.ExternalAddonConfig
 import com.example.data.addons.ExternalAddonType
+import com.example.data.addons.PresetExternalAddons
 import com.example.ui.theme.EmeraldAccent
 
 /**
@@ -503,6 +504,74 @@ fun ExternalAddonsHubContent(
                             Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Validar e Instalar", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // v1.5: catálogo de addons OPCIONALES verificados. No se instalan
+        // solos: el usuario elige. Al tocar Instalar se valida el manifest
+        // en vivo (mismo flujo que pegar la URL a mano) y queda como un
+        // addon normal, desinstalable desde su tarjeta.
+        val installedManifests = addons.map { it.manifestUrl.lowercase().trimEnd('/') }.toSet()
+        val catalogAvailable = PresetExternalAddons.catalogAddons.filter {
+            it.manifestUrl.lowercase().trimEnd('/') !in installedManifests
+        }
+        if (catalogAvailable.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Catálogo de addons verificados (${catalogAvailable.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Fuentes y listas comprobadas en vivo. Instala solo las que quieras usar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(catalogAvailable, key = { "catalog_${it.id}" }) { catalogAddon ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .testTag("addon_catalog_card_${catalogAddon.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = catalogAddon.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (catalogAddon.description.isNotBlank()) {
+                                Text(
+                                    text = catalogAddon.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Button(
+                            onClick = { onInstallAddon(catalogAddon.manifestUrl) },
+                            enabled = installState !is AddonInstallState.Validating,
+                            modifier = Modifier.testTag("addon_catalog_install_${catalogAddon.id}")
+                        ) {
+                            Text("Instalar")
                         }
                     }
                 }
