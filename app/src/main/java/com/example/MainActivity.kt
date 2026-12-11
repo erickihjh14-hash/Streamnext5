@@ -61,6 +61,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -160,6 +163,13 @@ class MainActivity : ComponentActivity() {
         com.example.core.AppPerformanceManager.init(this)
         com.example.core.AppNetworkOptimizer.init(this)
         enableEdgeToEdge()
+        // v1.3.0: la app entera (scroll, animaciones, catálogo) pide la tasa
+        // máxima del panel (120 Hz si existe). Antes el modo de alta tasa
+        // solo se pedía DENTRO del player, así que la UI se movía a 60 Hz y
+        // el contenido se sentía menos fluido / más cansado a la vista. El
+        // player pisa preferredDisplayModeId durante la reproducción y al
+        // salir lo restaura (onResume lo vuelve a pedir).
+        requestHighestDisplayMode()
         setContent {
             CineHubTheme {
                 AppNavigation()
@@ -177,6 +187,32 @@ class MainActivity : ComponentActivity() {
             com.example.core.SourceHealthScanner.init(this@MainActivity)
             com.example.data.addons.ExternalAddonManager.init(this@MainActivity)
         }
+    }
+
+    /**
+     * Pide el modo de pantalla de mayor refresco cuando el panel lo soporta
+     * (p. ej. 120 Hz LTPO). Sin modos >60 Hz no toca nada. Seguro en TVs y
+     * paneles fijos: el SO ignora modos inexistentes.
+     */
+    private fun requestHighestDisplayMode() {
+        runCatching {
+            val display = windowManager.defaultDisplay
+            val best = display.supportedModes
+                .maxByOrNull { it.refreshRate }
+                ?.takeIf { it.refreshRate > 60.5f }
+                ?: return
+            val lp = window.attributes
+            lp.preferredDisplayModeId = best.modeId
+            lp.preferredRefreshRate = best.refreshRate
+            window.attributes = lp
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // El player restaura preferred* a 0 al salir; al volver a primer
+        // plano se vuelve a pedir la tasa alta para toda la UI.
+        requestHighestDisplayMode()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -569,7 +605,31 @@ private fun CineHubMainShell(
                                 }
                             )
 
-                            Box(modifier = Modifier.weight(1f)) {
+                            // v1.3.0: transición suave entre pestañas (fade +
+                            // desplazamiento corto con resorte). Antes era un
+                            // corte seco. Se salta en modo UI rápida/TV con
+                            // gráficos reducidos para no gastar GPU.
+                            val screenEnterAnim = remember { Animatable(1f) }
+                            val perfNow = com.example.core.LocalUiPerformanceState.current
+                            val screenAnimEnabled = perfNow?.fastUiMode != true && perfNow?.reducedGraphics != true
+                            LaunchedEffect(currentDestination) {
+                                if (screenAnimEnabled) {
+                                    screenEnterAnim.snapTo(0.88f)
+                                    screenEnterAnim.animateTo(
+                                        1f,
+                                        spring(dampingRatio = 0.82f, stiffness = 320f)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        val v = screenEnterAnim.value
+                                        alpha = v
+                                        translationX = (1f - v) * 42f
+                                    }
+                            ) {
                                 // SaveableStateHolder por pestaña: al cambiar de
                                 // destino se guarda el estado salvable (scroll
                                 // de listas, campos) y se restaura al volver.

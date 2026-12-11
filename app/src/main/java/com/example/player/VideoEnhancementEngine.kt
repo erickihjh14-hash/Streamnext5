@@ -3209,29 +3209,41 @@ internal class MotionInterpolationShaderProgram(
                 // en sentido contrario). Ahora manda solo el ajuste del usuario.
                 float effectiveShutter = uFusedBlurIntensity;
                 if (effectiveShutter > 0.005 && motionGate > 0.01) {
+                    // v1.3.0 obturador natural: integración TRIANGULAR del
+                    // barrido (como un diafragma real: centro más denso que
+                    // los extremos) en 4 taps —antes 6 con ventana coseno—,
+                    // clamp anti-halo contra el rango real de los taps y
+                    // mezcla que cede con la velocidad (en movimientos muy
+                    // rápidos un obturador físico ya no "persigue", solo
+                    // suaviza; pedirle más solo crea fantasmas).
                     float activeRadius = max(uFusedBlurRadius, 2.25);
                     float shutterScale = (0.48 + 0.30 * activeRadius) * effectiveShutter;
                     vec2 maxBlur = uTexelSize * (activeRadius * 8.2);
                     vec2 blurVec = clamp(velocity * shutterScale, -maxBlur, maxBlur);
-                    float j = (ign(gl_FragCoord.xy) - 0.5) * 0.28;
+                    float j = (ign(gl_FragCoord.xy) - 0.5) * 0.20;
 
-                    vec4 acc = baseColor * 0.24;
-                    float wSum = 0.24;
-                    for (int i = -3; i <= 3; i++) {
+                    vec4 acc = baseColor * 0.36;
+                    float wSum = 0.36;
+                    vec3 tapMin = baseColor.rgb;
+                    vec3 tapMax = baseColor.rgb;
+                    for (int i = -2; i <= 2; i++) {
                         if (i == 0) continue;
-                        float t = (float(i) + j) / 3.0;
+                        float t = (float(i) + j) / 2.0;
                         vec2 sUv = clamp(uv + blurVec * t, vec2(0.0), vec2(1.0));
                         vec4 s = (effectiveAlpha < 0.5) ? texture2D(uTexPrev, sUv) : texture2D(uTexCurr, sUv);
                         vec3 d = s.rgb - baseColor.rgb;
-                        float tukey = 0.5 + 0.5 * cos(t * 2.45);
+                        float tukey = max(1.0 - abs(t), 0.0);
                         float edgeSoft = 1.0 / (1.0 + dot(d, d) * 1.15);
-                        float w = tukey * edgeSoft * 0.20;
+                        float w = tukey * edgeSoft * 0.22;
                         acc += s * w;
                         wSum += w;
+                        tapMin = min(tapMin, s.rgb);
+                        tapMax = max(tapMax, s.rgb);
                     }
-                    vec4 shutterColor = acc / max(wSum, 0.001);
-                    float mixAmt = clamp(motionGate * (0.44 + 0.44 * effectiveShutter), 0.0, 0.90);
-                    baseColor = mix(baseColor, shutterColor, mixAmt);
+                    vec3 shutterRgb = clamp(acc.rgb / max(wSum, 0.001), tapMin, tapMax);
+                    float speedFade = 1.0 / (1.0 + speedPx * 0.012);
+                    float mixAmt = clamp(motionGate * (0.44 + 0.44 * effectiveShutter) * speedFade, 0.0, 0.90);
+                    baseColor = mix(baseColor, vec4(shutterRgb, baseColor.a), mixAmt);
                 }
 
                 gl_FragColor = baseColor;

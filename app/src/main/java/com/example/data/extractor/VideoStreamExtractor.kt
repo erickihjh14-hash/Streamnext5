@@ -4209,12 +4209,41 @@ class VideoStreamExtractor(
                 lower.contains("videoplayback") || lower.contains("get_video") -> score += 35
             }
 
+            // v1.3.0 Calidad primero: resolución y audio pesan MUCHO más que
+            // antes (4K sumaba +8). Un 1080p con audio 5.1 debe ganarle a un
+            // 720p mudo de un host rápido; una copia CAM pierde contra todo.
             when {
-                lower.contains("2160") || lower.contains("4k") -> score += 8
-                lower.contains("1080") -> score += 6
-                lower.contains("720") -> score += 4
+                lower.contains("2160") || lower.contains("4k") || lower.contains("uhd") -> score += 60
+                lower.contains("1080") || lower.contains("fhd") -> score += 42
+                lower.contains("720") || lower.contains("hd") && !lower.contains("hdcam") -> score += 18
                 lower.contains("480") -> score += 2
-                lower.contains("360") -> score -= 4
+                lower.contains("360") -> score -= 15
+            }
+            // Audio: las URLs de torrents/debrid suelen anunciar la mezcla.
+            when {
+                lower.contains("atmos") || lower.contains("eac3") || lower.contains("ec-3") -> score += 16
+                lower.contains("ddp5") || lower.contains("dd+5") || lower.contains("dts") -> score += 14
+                lower.contains("5.1") || lower.contains("6ch") || lower.contains("7.1") -> score += 12
+                lower.contains("ac3") || lower.contains("dd5") || lower.contains("truehd") -> score += 10
+                lower.contains("aac") || lower.contains("mp3") -> score += 4
+            }
+            // HDR / Dolby Vision si la URL lo anuncia.
+            if (lower.contains("dolbyvision") || lower.contains("dolby-vision") || lower.contains("/dv/")) score += 12
+            else if (lower.contains("hdr10") || lower.contains("hdr")) score += 8
+            // Bitrate anunciado (tokens tipo 8000k, 12000kbps, 25mbps).
+            val bitrateKbps = Regex("(\\d{4,5})k(?:bps)?").find(lower)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("(\\d{1,2})mbps").find(lower)?.groupValues?.get(1)?.toIntOrNull()?.times(1000)
+            if (bitrateKbps != null) score += when {
+                bitrateKbps >= 15_000 -> 18
+                bitrateKbps >= 8_000 -> 12
+                bitrateKbps >= 4_000 -> 7
+                bitrateKbps >= 1_500 -> 3
+                else -> -6
+            }
+            // Origen de grabación en sala / baja fidelidad: penalizar fuerte.
+            if (lower.contains("hdcam") || lower.contains("hdts") || lower.contains("camrip") ||
+                lower.contains("telecine") || lower.contains("telesync") || lower.contains("screener")) {
+                score -= 90
             }
             if (isDirectMedia && (lower.contains("/hls4/") || lower.contains("/hls2/") || VidHideHostingService.isVidHideUrl(url))) {
                 score += 15
@@ -4226,6 +4255,36 @@ class VideoStreamExtractor(
          * Prioritizes reliable, fast-resolving video hosts before racing so unknown ad-wrapped
          * iframes never consume the top 12 resolution slots ahead of VidHide/VOE/Filemoon/Ok.ru/etc.
          */
+        /**
+         * Etiqueta legible de calidad inferida de URL+label (ej. "1080p ·
+         * 5.1 · HDR"). Sirve para mostrar qué calidad se está eligiendo por
+         * defecto y para tests del ranking. Nunca lanza.
+         */
+        fun streamQualityLabel(url: String, label: String = ""): String {
+            val combined = "${url.lowercase()} ${label.lowercase()}"
+            val res = when {
+                combined.contains("2160") || combined.contains("4k") || combined.contains("uhd") -> "4K"
+                combined.contains("1080") || combined.contains("fhd") -> "1080p"
+                combined.contains("720") -> "720p"
+                combined.contains("480") -> "480p"
+                combined.contains("360") -> "360p"
+                else -> "Auto"
+            }
+            val audio = when {
+                combined.contains("atmos") || combined.contains("eac3") -> "Atmos/EAC3"
+                combined.contains("5.1") || combined.contains("dts") || combined.contains("ddp") -> "5.1"
+                combined.contains("ac3") -> "AC3"
+                combined.contains("aac") -> "AAC"
+                else -> null
+            }
+            val hdr = when {
+                combined.contains("dolbyvision") || combined.contains("dolby-vision") -> "Dolby Vision"
+                combined.contains("hdr") -> "HDR"
+                else -> null
+            }
+            return listOfNotNull(res, audio, hdr).joinToString(" · ")
+        }
+
         fun serverCandidatePriorityScore(label: String, embedUrl: String): Int {
             if (isDirectVideoUrl(embedUrl)) return 1000 + HostHealthTracker.healthScoreBonus(embedUrl)
             val combined = "${label.lowercase()} ${embedUrl.lowercase()}"

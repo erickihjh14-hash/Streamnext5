@@ -97,6 +97,34 @@ object PresetExternalAddons {
             supportsMeta = false,
             supportsStreams = true,
             accentHex = "#10B981"
+        ),
+        ExternalAddonConfig(
+            id = "iptv_org_es",
+            name = "IPTV-Org · España",
+            baseUrl = "https://iptv-org.github.io/iptv/countries/es.m3u",
+            manifestUrl = "https://iptv-org.github.io/iptv/countries/es.m3u",
+            type = ExternalAddonType.M3U_PLAYLIST,
+            version = "M3U",
+            description = "Canales IPTV públicos de España en español (iptv-org): cine, series y TV en directo.",
+            supportsCatalog = true,
+            supportsSearch = true,
+            supportsMeta = false,
+            supportsStreams = true,
+            accentHex = "#F59E0B"
+        ),
+        ExternalAddonConfig(
+            id = "iptv_org_us",
+            name = "IPTV-Org · EE. UU. (cine/series)",
+            baseUrl = "https://iptv-org.github.io/iptv/countries/us.m3u",
+            manifestUrl = "https://iptv-org.github.io/iptv/countries/us.m3u",
+            type = ExternalAddonType.M3U_PLAYLIST,
+            version = "M3U",
+            description = "Canales IPTV públicos de EE. UU. (iptv-org): mucho cine y series en inglés/HD.",
+            supportsCatalog = true,
+            supportsSearch = true,
+            supportsMeta = false,
+            supportsStreams = true,
+            accentHex = "#06B6D4"
         )
     )
 

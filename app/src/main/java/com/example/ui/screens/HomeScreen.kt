@@ -89,6 +89,7 @@ import com.example.data.model.MediaType
 import com.example.data.model.SourceCatalogSection
 import com.example.data.model.WatchHistoryItem
 import com.example.ui.components.MediaPosterCard
+import com.example.ui.components.cineItemEnter
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.PersonalServerHomeShelf
 import com.example.ui.components.ShimmerPosterRow
@@ -497,8 +498,9 @@ fun HomeScreen(
                                 items = historySlice,
                                 key = { idx, h -> "hist_${h.id}_${h.detailUrl}" },
                                 contentType = { _, _ -> "history_tile" }
-                            ) { _, entry ->
+                            ) { idx, entry ->
                                 HistoryPosterTile(
+                                    modifier = Modifier.cineItemEnter(idx),
                                     entry = entry,
                                     onClick = { onOpenHistoryItem(entry) }
                                 )
@@ -526,8 +528,9 @@ fun HomeScreen(
                                 items = bookmarkSlice,
                                 key = { idx, bm -> "bm_${bm.id}" },
                                 contentType = { _, _ -> "bookmark_tile" }
-                            ) { _, bm ->
+                            ) { idx, bm ->
                                 BookmarkPosterTile(
+                                    modifier = Modifier.cineItemEnter(idx),
                                     bookmark = bm,
                                     onClick = { onOpenBookmark(bm) }
                                 )
@@ -621,7 +624,7 @@ fun HomeScreen(
                                         .padding(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    rowItems.forEach { item ->
+                                    rowItems.forEachIndexed { idx, item ->
                                         val accent = accentBySource[item.sourceId] ?: fallbackPrimary
                                         MediaPosterCard(
                                             item = item,
@@ -629,7 +632,7 @@ fun HomeScreen(
                                             onClick = { onOpenMediaDetail(item) },
                                             onQuickPlay = { onPlayMediaDirectly(item) },
                                             fillWidth = true,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f).cineItemEnter(idx)
                                         )
                                     }
                                     repeat(gridColumns - rowItems.size) {
@@ -655,9 +658,10 @@ fun HomeScreen(
                                             items = premieresPreview,
                                             key = { idx, item -> "est_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
-                                        ) { _, item ->
+                                        ) { idx, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
                                             MediaPosterCard(
+                                                modifier = Modifier.cineItemEnter(idx),
                                                 item = item,
                                                 accentColor = accent,
                                                 onClick = { onOpenMediaDetail(item) },
@@ -685,9 +689,10 @@ fun HomeScreen(
                                             items = moviesPreview,
                                             key = { idx, item -> "mov_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
-                                        ) { _, item ->
+                                        ) { idx, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
                                             MediaPosterCard(
+                                                modifier = Modifier.cineItemEnter(idx),
                                                 item = item,
                                                 accentColor = accent,
                                                 onClick = { onOpenMediaDetail(item) },
@@ -715,9 +720,10 @@ fun HomeScreen(
                                             items = seriesPreview,
                                             key = { idx, item -> "ser_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
-                                        ) { _, item ->
+                                        ) { idx, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
                                             MediaPosterCard(
+                                                modifier = Modifier.cineItemEnter(idx),
                                                 item = item,
                                                 accentColor = accent,
                                                 onClick = { onOpenMediaDetail(item) },
@@ -745,9 +751,10 @@ fun HomeScreen(
                                             items = livePreview,
                                             key = { idx, item -> "live_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
-                                        ) { _, item ->
+                                        ) { idx, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
                                             MediaPosterCard(
+                                                modifier = Modifier.cineItemEnter(idx),
                                                 item = item,
                                                 accentColor = accent,
                                                 onClick = { onOpenMediaDetail(item) },
@@ -1092,7 +1099,8 @@ private fun HeroSlideCard(
 @Composable
 private fun BookmarkPosterTile(
     bookmark: ContentBookmark,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isTv = com.example.core.LocalUiPerformanceState.current?.isTv == true
     var isFocused by remember { mutableStateOf(false) }
@@ -1103,7 +1111,7 @@ private fun BookmarkPosterTile(
             width = if (isTv && isFocused) 3.dp else 1.dp,
             color = if (isTv && isFocused) Color.White else MaterialTheme.colorScheme.outline
         ),
-        modifier = Modifier
+        modifier = modifier
             .width(128.dp)
             .onFocusChanged { isFocused = it.hasFocus }
             .clip(MaterialTheme.shapes.medium)
@@ -1182,7 +1190,8 @@ private fun BookmarkPosterTile(
 @Composable
 private fun HistoryPosterTile(
     entry: WatchHistoryItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val sharedPerf = com.example.core.LocalUiPerformanceState.current
     val isTv = sharedPerf?.isTv == true
@@ -1200,7 +1209,7 @@ private fun HistoryPosterTile(
             width = if (isTv && isFocused) 2.5.dp else 1.dp,
             color = if (isTv && isFocused) Color.White else MaterialTheme.colorScheme.outline
         ),
-        modifier = Modifier
+        modifier = modifier
             .width(136.dp)
             .then(if (isTv) Modifier.onFocusChanged { isFocused = it.hasFocus } else Modifier)
             .clip(MaterialTheme.shapes.medium)
