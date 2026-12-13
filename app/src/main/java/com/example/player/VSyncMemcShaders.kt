@@ -504,40 +504,46 @@ internal object VSyncMemcShaders {
                     activeVel = vAcc / max(wSum, 0.0001);
                     activeConf = clamp(cAcc / max(wSum, 0.0001), 0.12, 1.0);
 
-                    // Estabilización TEMPORAL del campo: promediar con el flujo
-                    // del par anterior cuando ambos coinciden elimina el ruido de
-                    // cuantización (8 bits) que hacía vibrar la imagen frame a
-                    // frame. Si difieren de verdad (corte o movimiento nuevo), se
-                    // toma el nuevo sin retraso.
+                    // Estabilización TEMPORAL continua del campo: ANTES era
+                    // binaria (0.45 si coincidían a <2.5px, 0 en caso contrario):
+                    // al cruzar el umbral el campo saltaba de golpe frame a frame
+                    // = jitter visible. Ahora el peso cae de forma continua con
+                    // la discrepancia: a pleno acuerdo estabiliza 0.45, y donde
+                    // el movimiento es realmente nuevo se desvanece sin salto.
                     if (uHasPrevFlow > 0.5) {
                         vec4 prevRaw = texture2D(uTexPrevFlow, uv);
                         if (prevRaw.a < 0.5) {
                             vec2 prevVel = decodeFlow48(prevRaw.rg, maxVel) * (0.45 + 0.55 * prevRaw.b);
                             // Discrepancias medidas en PÍXELES (normalizado por texel)
                             float agreePx = length((activeVel - prevVel) / safeTexel);
-                            float blend = (agreePx < 2.5) ? 0.45 : 0.0;
+                            float blend = 0.45 * (1.0 - smoothstep(1.5, 4.0, agreePx));
                             activeVel = mix(activeVel, prevVel, blend);
                         }
                     }
 
-                    // Zona muerta de medio píxel: sin desplazamiento por debajo,
-                    // para que el ruido de cuantización no genere vibración en
-                    // escenas casi quietas.
-                    if (length(activeVel / safeTexel) < 0.5) {
-                        activeVel = vec2(0.0);
-                    }
+                    // Zona muerta SUAVE: ANTES un corte duro a 0.5px ponía la
+                    // velocidad a cero de golpe — el paneo lento se congelaba y
+                    // luego saltaba (parches "vacíos" que de pronto arrancan).
+                    // Ahora el desplazamiento sub-píxel se atenúa de forma
+                    // continua: el ruido de cuantización quieto sigue quieto,
+                    // pero el movimiento lento entra y sale sin escalón.
+                    float spdPx = length(activeVel / safeTexel);
+                    float deadAtt = smoothstep(0.12, 0.5, spdPx);
+                    activeVel *= deadAtt;
 
-                    // Gate por confianza: donde el flujo no es fiable (follaje,
-                    // detalle fino, oclusiones en paneos rápidos) su vector es
-                    // ruido de cuantización/bloque — deformar con él barría la
-                    // imagen (rastro vertical y fantasma doble en los frames
-                    // interpolados, mientras los reales se veían nítidos). Se
-                    // recorta el desplazamiento y al final se mezcla con el
-                    // frame real más cercano SIN deformar (cleanHold): en esas
-                    // zonas se ve un frame real quieto en vez de una síntesis
-                    // embarrada. Menos "fluido" ahí, pero limpio y estable.
-                    float confGate = smoothstep(0.15, 0.50, activeConf);
-                    activeVel *= (0.25 + 0.75 * confGate);
+                    // Gate por confianza AMPLIO y GENTIL: donde el flujo no es
+                    // fiable (follaje, detalle fino, oclusiones) su vector es en
+                    // parte ruido de cuantización/bloque — deformar con él al
+                    // 100% barría la imagen. ANTES además se mezclaba el
+                    // resultado con el frame real SIN deformar (cleanHold): eso
+                    // dejaba parches congelados dentro de zonas en movimiento —
+                    // los huecos "vacíos" y el popping al cruzar el borde del
+                    // gate. Ahora SOLO se amortigua la velocidad (piso 0.35) con
+                    // una rampa ancha (0.10→0.65): la síntesis se mueve siempre
+                    // en todas partes, un poco menos donde no hay confianza —
+                    // sin huecos, sin congelados, sin escalones.
+                    float confGate = smoothstep(0.10, 0.65, activeConf);
+                    activeVel *= (0.35 + 0.65 * confGate);
 
                     // Fuerza de interpolación en vivo: 0 = sin deformar (frame
                     // actual limpio), 1 = flujo completo.
@@ -572,27 +578,27 @@ internal object VSyncMemcShaders {
                     vec3 colP = texture2D(uTexPrev, uvP).rgb;
                     vec3 colC = texture2D(uTexCurr, uvC).rgb;
 
-                    // Occlusion-aware disocclusion shield prevents ghost halos around moving edges
+                    // Occlusion-aware disocclusion shield GENTIL: prefiere el
+                    // extremo más cercano en fase para no crear fantasmas en
+                    // bordes ocluidos, pero ANTES con fuerza 0.72 y rampa
+                    // estrecha (0.32→0.68) ese tirón se notaba como popping en
+                    // cada borde que se desocluía. Ahora rampa ancha y fuerza
+                    // 0.45: el fantasma se contiene sin escalón visible.
                     float warpDiff = length(colC - colP);
                     float occMask = smoothstep(0.16, 0.46, warpDiff) * (1.0 - activeConf * 0.55);
                     float wCurr = effAlpha;
                     if (occMask > 0.01) {
-                        // Prefer whichever endpoint is closer in phase on disoccluded boundaries
-                        float snapCurr = smoothstep(0.32, 0.68, effAlpha);
-                        wCurr = mix(effAlpha, snapCurr, occMask * 0.72);
+                        float snapCurr = smoothstep(0.25, 0.75, effAlpha);
+                        wCurr = mix(effAlpha, snapCurr, occMask * 0.45);
                     }
                     rgb = mix(colP, colC, wCurr);
 
-                    // Respaldo limpio para flujo no fiable: frame real más
-                    // cercano sin deformar (sin rastro ni fantasma). El
-                    // mezclado es suave porque confGate viene del campo de
-                    // flujo ya suavizado por el gather bilateral.
-                    if (confGate < 0.99) {
-                        vec3 cleanHold = (effAlpha < 0.5)
-                            ? texture2D(uTexPrev, uv).rgb
-                            : texture2D(uTexCurr, uv).rgb;
-                        rgb = mix(cleanHold, rgb, confGate);
-                    }
+                    // SIN cleanHold: mezclar con el frame real sin deformar en
+                    // zonas de baja confianza era la causa N°1 de los frames
+                    // "vacíos" (parches quietos dentro del movimiento) y del
+                    // popping en sus bordes. La amortiguación de velocidad del
+                    // gate ya contiene el barrido; la síntesis se presenta
+                    // completa en todas partes → movimiento continuo y real.
                 }
             }
 
