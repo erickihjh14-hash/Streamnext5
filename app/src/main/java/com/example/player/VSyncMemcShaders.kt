@@ -505,8 +505,19 @@ internal object VSyncMemcShaders {
         uniform float uWarpStrength;
         uniform float uSplatTemp;   // Temperatura del pesado suave (menor = más exigente)
         uniform float uSplatQuality; // 0 = solo warp, 1 = trayectoria, 2 = + perpendicular
+        uniform float uShutterAngle; // Exposición integrada (0..1): barrido de obturador
+        uniform float uDetailParity; // Reinyección de banda alta (0..1)
+        uniform float uGrain;        // Grano/textura de la fuente (0..1)
         uniform float uBypassPreview;
         varying vec2 vTexSamplingCoord;
+
+        // Hash 2D sin ninguna función trascendental (solo fract/dot/mul/add):
+        // el grano tiene que ser ruido barato, no una llamada a sin().
+        float hash12(vec2 p) {
+            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+        }
 
         $MOTION_GATHER_GLSL
 
@@ -636,6 +647,61 @@ internal object VSyncMemcShaders {
             }
 
             rgb = acc / max(wSum, 0.0001);
+
+            // === CAPA DE REALISMO (1/D) ===
+            // Un frame sintetizado se delata por tres cosas: sale más nítido que
+            // los reales, no lleva el barrido de obturador que sí tienen, y está
+            // demasiado limpio (sin el grano de la fuente). Las tres se arreglan
+            // aquí, sobre la imagen ya sintetizada.
+
+            // (1) OBTURADOR REAL: el sintetizado representa el instante effAlpha,
+            // así que su exposición se integra sobre una ventana centrada ahí y de
+            // amplitud proporcional al movimiento real. Sin esto el frame nuevo es
+            // más nítido que sus vecinos y el ojo los cuenta (strobe).
+            if (uShutterAngle > 0.01 && speedPx > 0.65) {
+                vec2 smear = activeVel * uShutterAngle;
+                vec3 sA = texture2D(uTexPrev, clamp(uvP - smear * 0.5, vec2(0.0), vec2(0.9999))).rgb;
+                vec3 sB = texture2D(uTexCurr, clamp(uvC + smear * 0.5, vec2(0.0), vec2(0.9999))).rgb;
+                vec3 sC2 = texture2D(uTexPrev, clamp(uvP + smear * 0.5, vec2(0.0), vec2(0.9999))).rgb;
+                vec3 sD = texture2D(uTexCurr, clamp(uvC - smear * 0.5, vec2(0.0), vec2(0.9999))).rgb;
+                vec3 smeared = rgb * 0.36
+                    + mix(sA, sB, wCurrC) * 0.32
+                    + mix(sC2, sD, wCurrC) * 0.32;
+                rgb = mix(rgb, smeared, clamp(speedPx * 0.30, 0.0, 0.55));
+            }
+
+            // (2) PARIDAD DE DETALLE: el warp remuestrea con bilineal, así que el
+            // sintetizado sale sistemáticamente más blando que sus vecinos. Se
+            // extrae la banda de alta frecuencia de AMBOS extremos (en sus
+            // posiciones deformadas) y se reinyecte con el peso de la fase.
+            vec3 detailBand = vec3(0.0);
+            if (uDetailParity > 0.01) {
+                vec2 tx = vec2(uTexelSize.x, 0.0);
+                vec2 ty = vec2(0.0, uTexelSize.y);
+                vec3 refC = texture2D(uTexCurr, uvC).rgb;
+                vec3 avgC = texture2D(uTexCurr, clamp(uvC + tx, vec2(0.0), vec2(0.9999))).rgb
+                    + texture2D(uTexCurr, clamp(uvC - tx, vec2(0.0), vec2(0.9999))).rgb
+                    + texture2D(uTexCurr, clamp(uvC + ty, vec2(0.0), vec2(0.9999))).rgb
+                    + texture2D(uTexCurr, clamp(uvC - ty, vec2(0.0), vec2(0.9999))).rgb;
+                vec3 refP = texture2D(uTexPrev, uvP).rgb;
+                vec3 avgP = texture2D(uTexPrev, clamp(uvP + tx, vec2(0.0), vec2(0.9999))).rgb
+                    + texture2D(uTexPrev, clamp(uvP - tx, vec2(0.0), vec2(0.9999))).rgb
+                    + texture2D(uTexPrev, clamp(uvP + ty, vec2(0.0), vec2(0.9999))).rgb
+                    + texture2D(uTexPrev, clamp(uvP - ty, vec2(0.0), vec2(0.9999))).rgb;
+                detailBand = mix(refP - avgP * 0.25, refC - avgC * 0.25, effAlpha);
+                rgb += detailBand * (uDetailParity * activeConf);
+            }
+
+            // (3) GRANO: se devuelve la textura de ruido con la magnitud que la
+            // propia fuente tiene en ese punto (reutiliza la banda alta) y anclada
+            // a la escena (hash en la posición deformada), no a la pantalla.
+            if (uGrain > 0.01) {
+                float sigma = length(detailBand) * 0.55;
+                vec2 scenePos = mix(uvP, uvC, effAlpha) / max(uTexelSize, vec2(0.0001));
+                float n = hash12(scenePos) - 0.5;
+                rgb += n * sigma * uGrain;
+            }
+
             gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
         }
     """.trimIndent()
@@ -776,25 +842,10 @@ internal object VSyncMemcShaders {
             // y la capa de realismo.
             rgb = texture2D(uTexSynth, uv).rgb;
 
-            // Fused Directional Motion Blur along the exact MEMC trajectory.
-            // ANTES: las muestras salían de uTexCurr en uv SIN deformar → el blur
-            // arrastraba el frame actual sobre la imagen interpolada (fantasma
-            // doble, imagen "sin alma"). AHORA: cada muestra sale de su propio
-            // extremo deformado (prev en warpP, curr en warpC) desplazado a lo
-            // largo de la trayectoria real: obturador de cine sobre la síntesis.
-            if (uFusedBlurIntensity > 0.01 && !isCut) {
-                float speedPx = length(activeVel / safeTexel);
-                float motionGate = smoothstep(0.65, 3.2, speedPx) * activeConf;
-                if (motionGate > 0.01) {
-                    vec2 blurVec = clamp(activeVel * 0.22 * uFusedBlurIntensity * max(uFusedBlurRadius * 0.5, 0.5), -safeTexel * 14.0, safeTexel * 14.0);
-                    vec3 b1 = texture2D(uTexCurr, clamp(warpC + blurVec, vec2(0.0), vec2(1.0))).rgb;
-                    vec3 b2 = texture2D(uTexPrev, clamp(warpP - blurVec, vec2(0.0), vec2(1.0))).rgb;
-                    vec3 b3 = texture2D(uTexCurr, clamp(warpC + blurVec * 0.5, vec2(0.0), vec2(1.0))).rgb;
-                    vec3 b4 = texture2D(uTexPrev, clamp(warpP - blurVec * 0.5, vec2(0.0), vec2(1.0))).rgb;
-                    vec3 blurred = rgb * 0.36 + (b3 + b4) * 0.20 + (b1 + b2) * 0.12;
-                    rgb = mix(rgb, blurred, clamp(uFusedBlurIntensity * 0.45, 0.0, 0.50) * motionGate);
-                }
-            }
+            // El barrido de obturador (motion blur) vive AHORA en el Pass C2
+            // (capa de realismo 1/D), junto a la síntesis: allí se integra sobre la
+            // propia trayectoria con el ángulo de exposición real. Hacerlo también
+            // aquí emborronaría la imagen dos veces.
 
             // Fused Visual Post-Processing: Deblock + DLSS 4K Pattern Reconstruction + FSR Edge
             // calmFactor: durante paneos rápidos (>3px/frame) la nitidez/deblock

@@ -1058,6 +1058,7 @@ internal class VSyncMemcRenderer(
         shapedAlpha: Float,
         interpMethodId: Int,
         warpStrength: Float,
+        shutterAngle: Float,
         bypassPreview: Boolean
     ) {
         val prog = synthProgram ?: return
@@ -1097,6 +1098,9 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(prog.uniform("uWarpStrength"), warpStrength)
         GLES20.glUniform1f(prog.uniform("uSplatTemp"), SYNTH_SPLAT_TEMP)
         GLES20.glUniform1f(prog.uniform("uSplatQuality"), SYNTH_SPLAT_QUALITY)
+        GLES20.glUniform1f(prog.uniform("uShutterAngle"), shutterAngle)
+        GLES20.glUniform1f(prog.uniform("uDetailParity"), SYNTH_DETAIL_PARITY)
+        GLES20.glUniform1f(prog.uniform("uGrain"), SYNTH_GRAIN)
         GLES20.glUniform1f(prog.uniform("uBypassPreview"), if (bypassPreview) 1.0f else 0.0f)
 
         drawQuad(prog.posHandle)
@@ -1158,6 +1162,14 @@ internal class VSyncMemcRenderer(
 
         // Pass C2 (síntesis de movimiento, 1/2 res) ANTES de abrir la ventana: el
         // presente solo remuestrea su salida y encima aplica los efectos.
+        // El ángulo de obturador sigue al ajuste de motion blur del usuario: si lo
+        // apaga, el sintetizado no lleva barrido (como él pide).
+        val shutterAngle = if (snap.motionBlurMode != MotionBlurMode.OFF) {
+            val rawBlur = snap.motionBlurMode.intensity * snap.tuning.normalized().motionBlurStrength
+            (SYNTH_SHUTTER_ANGLE * rawBlur.coerceIn(0f, 2f)).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
         synthesizeMotionPass(
             prev = prev,
             curr = curr,
@@ -1167,6 +1179,7 @@ internal class VSyncMemcRenderer(
             shapedAlpha = shapedAlpha,
             interpMethodId = snap.interpolationMethod.shaderId,
             warpStrength = snap.tuning.normalized().interpolationStrength.coerceIn(0f, 1.5f),
+            shutterAngle = shutterAngle,
             bypassPreview = snap.bypassPreview
         )
 
@@ -1694,6 +1707,30 @@ internal class VSyncMemcRenderer(
          *       solo se paga en las zonas que de verdad lo necesitan.
          */
         private const val SYNTH_SPLAT_QUALITY = 2.0f
+
+        /**
+         * Ángulo de obturador BASE del sintetizador (fracción del intervalo entre
+         * frames que se integra). 0.35 ≈ 126°, lo que da un barrido visible sin
+         * lavar la imagen. El valor final se multiplica por la intensidad de
+         * motion blur que el usuario haya pedido: con el blur apagado no se
+         * emborrona nada.
+         */
+        private const val SYNTH_SHUTTER_ANGLE = 0.35f
+
+        /**
+         * Reinyección de banda alta (paridad de detalle). El warp remuestrea con
+         * bilineal y el sintetizado sale más blando que sus vecinos reales; esto
+         * le devuelve el detalle que la fuente sí tiene. 0.32 es sutil a propósito:
+         * por encima de ~0.5 aparecen halos en los bordes.
+         */
+        private const val SYNTH_DETAIL_PARITY = 0.32f
+
+        /**
+         * Grano/textura copiado de la estadística de ruido local de la fuente.
+         * Un frame sintetizado "demasiado limpio" se delata al lado de los reales;
+         * 0.45 devuelve textura sin ensuciar.
+         */
+        private const val SYNTH_GRAIN = 0.45f
 
         /** Velocidad máxima codificada en el FBO grueso (±48 px, ver shaders). */
         private const val COARSE_MAX_VEL_PX = 48.0f

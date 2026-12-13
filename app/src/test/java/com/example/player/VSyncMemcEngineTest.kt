@@ -160,6 +160,19 @@ class VSyncMemcEngineTest {
         assertTrue(fine.contains("bestHypVel"))
         assertTrue(fine.contains("hypGain < 0.80 && hypGapPx > 1.5"))
 
+        // Paso 1/D: capa de realismo. Un sintetizado se delata por nítido, sin
+        // barrido de obturador y demasiado limpio; las tres se corrigen aquí.
+        assertTrue(synth.contains("uShutterAngle"))
+        assertTrue(synth.contains("detailBand"))
+        assertTrue(synth.contains("hash12"))
+        // El grano no puede usar sin()/exp(): el motor prohíbe transcendentales.
+        assertFalse(synth.contains("sin("))
+        assertFalse(synth.contains("exp("))
+        // El obturador y el detalle miran AMBOS extremos (no solo curr).
+        assertTrue(synth.contains("refP - avgP * 0.25"))
+        // El blur de obturador vive en el sintetizador, no duplicado en el presente.
+        assertFalse(present.contains("blurVec"))
+
         // Pass C2 (síntesis): comparte el campo de movimiento estabilizado con el
         // presente — si cada uno calculase su propio vector, la fase del warp y
         // los gates se desalinearían (vibración).
