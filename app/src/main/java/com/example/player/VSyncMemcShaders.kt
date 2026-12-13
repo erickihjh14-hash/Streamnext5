@@ -370,6 +370,7 @@ internal object VSyncMemcShaders {
         uniform vec2 uInputSize;
         uniform float uHasPair;
         uniform float uHasPrevFlow;
+        uniform float uFlowConfidence; // NUEVO: confianza del flujo para blending
         uniform float uAlpha;
         uniform float uInterpMethod;
         uniform float uWarpStrength;
@@ -742,6 +743,18 @@ internal object VSyncMemcShaders {
             if (uNightWarmth > 0.01) {
                 vec3 warmTint = vec3(1.0, 1.0 - 0.14 * uNightWarmth, 1.0 - 0.34 * uNightWarmth);
                 rgb = clamp(rgb * warmTint, 0.0, 1.0);
+            }
+
+            // Blending de SEGURIDAD por confianza media del flujo.
+            // uFlowConfidence es la confianza media (0..1) que el motor midió en el
+            // FBO del pase grueso. Con confianza sana (>= 0.55) la síntesis se
+            // presenta completa, igual que sin esta cláusula. SOLO cuando el flujo
+            // es poco fiable de verdad (<= 0.25) se funde con el frame real sin
+            // deformar, para no multiplicar artefactos de un flujo inexacto.
+            float confSafe = clamp(uFlowConfidence, 0.0, 1.0);
+            float realFrameWeight = 1.0 - smoothstep(0.25, 0.55, confSafe);
+            if (realFrameWeight > 0.001) {
+                rgb = mix(rgb, texture2D(uTexCurr, uv).rgb, realFrameWeight);
             }
 
             gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);

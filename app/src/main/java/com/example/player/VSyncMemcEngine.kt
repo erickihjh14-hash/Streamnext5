@@ -169,6 +169,21 @@ internal class VSyncMemcRenderer(
     @Volatile private var presentFineTexId = 0
     @Volatile private var presentPrevFineTexId = 0
     @Volatile private var presentCoarseTexId = 0
+    /** Confianza del flujo de movimiento (0.0 = poco confiable, 1.0 = muy confiable).
+     *  Se usa en el shader present como red de seguridad: con confianza sana la
+     *  síntesis va completa. Arranca en 1.0 (= confiar) para que, antes de la
+     *  primera entrega de flujo, el present no pierda los efectos de imagen. */
+    @Volatile private var presentFlowConfidence = 1.0f
+    /** Energía de movimiento media del pase grueso (0..1), medida del FBO grueso
+     *  (ver [sampleCoarseMotion]). 0 = imagen quieta, 1 = movimiento al límite del
+     *  buscador. Decide si el pase fino vale su coste en este frame. */
+    @Volatile private var motionVectorVariance: Float = 0.5f
+    /** Confianza MEDIA del flujo (0..1) medida en el mismo readback. Es la que
+     *  recibe el shader de present como red de seguridad: con confianza sana la
+     *  síntesis va completa; solo si el flujo es poco fiable funde con el frame
+     *  real sin deformar. Arranca en 1.0 (= confiar) para que, antes de la
+     *  primera medición, el present se comporte igual que sin esta cláusula. */
+    @Volatile private var flowConfidenceEma: Float = 1.0f
     @Volatile private var presentUseCoarseAsFlow = false
     /** Tamaño real del FBO de flujo entregado (para uFlowTexelSize exacto). */
     @Volatile private var presentFlowWidth = 0
@@ -762,6 +777,17 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(cProg.uniform("uHasPrevFlow"), if (presentPairSeq >= 0 && seq >= 1) 1.0f else 0.0f)
         drawQuad(cProg.posHandle)
 
+        // --- Señal de movimiento REAL del pase grueso (sin shaders extra) ---
+        // El pase grueso ya escribe su resultado en RGBA8: rg = velocidad
+        // (0.5 = quieto) y b = confianza del bloque. Leer ese FBO pequeño
+        // (máx. 480x270 ≈ 0.5 MB) da dos métricas de contenido de verdad, sin
+        // un solo shader nuevo: energía de movimiento y confianza media.
+        // Se mide 1 de cada MOTION_SAMPLE_EVERY pares (la señal no necesita ser
+        // por-frame) y con buffer reutilizado → cero alloc por frame.
+        if (seq % MOTION_SAMPLE_EVERY == 0) {
+            sampleCoarseMotion(coarse)
+        }
+
         // Presupuesto: con el flujo FUERA del hilo de vsync, el presupuesto real
         // es lo que tarda el frame fuente en llegar (8-42 ms). Si el pase fino
         // no cupo, se degrada a grueso (sigue interpolando) en vez de retrasar
@@ -772,7 +798,15 @@ internal class VSyncMemcRenderer(
         // (confirmado en captura del usuario). El ancla de fase por captura
         // absorbe entregas tardías sin invertir el movimiento, así que cabe
         // pagar el pase fino más seguido.
-        val runFinePass = flowComputeEmaMs <= 12.0
+        // Umbral adaptativo por energía de movimiento REAL del pase grueso:
+        // escenas con movimiento complejo (acción, follaje, paneos) reciben el
+        // pase fino porque el grueso deforma su detalle; escenas simples
+        // (fondo, cabeza hablante) se quedan en el grueso y ahorran GPU.
+        // motionVectorVariance (0..1) lo mide sampleCoarseMotion; 0.5 por
+        // defecto = el umbral histórico de 9 ms hasta que haya datos.
+        val motionVarianceLocal = motionVectorVariance.coerceIn(0f, 1f)
+        val adaptiveFineThreshold = (6.0 + 6.0 * motionVarianceLocal).coerceIn(6.0, 12.0)
+        val runFinePass = flowComputeEmaMs <= adaptiveFineThreshold
         if (!runFinePass) {
             deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return
@@ -821,7 +855,12 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(cProg.uniform("uHasPrevFlow"), if (presentPairSeq >= 0 && seq >= 1) 1.0f else 0.0f)
         drawQuad(cProg.posHandle)
 
-        val runFinePass = flowComputeEmaMs <= 12.0
+        // Umbral adaptativo por energía de movimiento REAL del pase grueso (ver
+        // runFlowPassesOnFlowThread): movimiento complejo → pase fino; escenas
+        // simples → solo grueso, ahorrando GPU.
+        val motionVarianceLocal = motionVectorVariance.coerceIn(0f, 1f)
+        val adaptiveFineThreshold = (6.0 + 6.0 * motionVarianceLocal).coerceIn(6.0, 12.0)
+        val runFinePass = flowComputeEmaMs <= adaptiveFineThreshold
         if (!runFinePass) {
             deliverFlowResultToRender(seq, snapIdx, true, (System.nanoTime() - flowStartNs) / 1_000_000.0, pairCurrCaptureNs)
             return
@@ -909,9 +948,85 @@ internal class VSyncMemcRenderer(
             presentPrevFineTexId = prevFineTexId
             presentCoarseTexId = coarseTexId
             presentUseCoarseAsFlow = coarseOnly
+            // Confianza MEDIA del flujo medida en el FBO grueso. Con confianza sana el
+            // present sintetiza completo; si el flujo es poco fiable, el shader
+            // funde con el frame real sin deformar (ver PRESENT_FRAGMENT_SHADER).
+            presentFlowConfidence = flowConfidenceEma.coerceIn(0.0f, 1.0f)
             presentFlowWidth = flowWidth
             presentFlowHeight = flowHeight
         }
+    }
+
+    /**
+     * Buffer reutilizado del readback del FBO grueso (RGBA8, máx. 480x270).
+     * Solo lo usan [runFlowPassesOnFlowThread] y [runFlowPassesInline], que nunca
+     * se solapan: el trabajo de flujo se manda a UN único hilo.
+     */
+    private var motionSampleBuf: ByteBuffer? = null
+    private var motionSampleBufBytes = 0
+
+    /**
+     * Mide el movimiento del par actual leyendo el FBO del pase grueso.
+     *
+     * El shader grueso escribe su salida en RGBA8:
+     *   rg = velocidad (0.5 = quieto, 1.0 = COARSE_MAX_VEL_PX)
+     *   b  = confianza del bloque (0..1)
+     *   a  = 0
+     *
+     * De ahí salen las dos métricas que necesita el motor, ambas EMAs:
+     *   - [motionVectorVariance]: energía de movimiento media normalizada (0..1)
+     *   - [flowConfidenceEma]: confianza media del flujo (0..1)
+     *
+     * Si el readback falla se mantienen los valores anteriores: el motor degrada
+     * al comportamiento de referencia (umbral fijo, confianza plena).
+     *
+     * Debe llamarse con el FBO `coarse` aún bindeado (justo tras su draw).
+     */
+    private fun sampleCoarseMotion(coarse: GlFboSlot) {
+        val needed = coarse.width * coarse.height * 4
+        val buf = motionSampleBuf?.takeIf { motionSampleBufBytes >= needed }
+            ?: ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder()).also {
+                motionSampleBuf = it
+                motionSampleBufBytes = needed
+            }
+        buf.clear()
+        GLES20.glReadPixels(
+            0, 0, coarse.width, coarse.height,
+            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf
+        )
+        if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return
+        buf.position(0)
+
+        val w = coarse.width
+        val h = coarse.height
+        val stride = MOTION_SAMPLE_STRIDE
+        val limit = buf.limit()
+        var energySum = 0.0
+        var confSum = 0.0
+        var samples = 0
+        var y = 0
+        outer@ while (y < h) {
+            var x = 0
+            while (x < w) {
+                val i = (y * w + x) * 4
+                if (i + 3 >= limit) break@outer
+                val dx = ((buf.get(i).toInt() and 0xFF) - 128) / 128.0
+                val dy = ((buf.get(i + 1).toInt() and 0xFF) - 128) / 128.0
+                // Magnitud en píxeles; la diagonal máxima es max*raíz(2).
+                val magPx = kotlin.math.sqrt(dx * dx + dy * dy) * COARSE_MAX_VEL_PX
+                energySum += minOf(1.0, magPx / (COARSE_MAX_VEL_PX * 1.4142135))
+                confSum += (buf.get(i + 2).toInt() and 0xFF) / 255.0
+                samples++
+                x += stride
+            }
+            y += stride
+        }
+        if (samples == 0) return
+
+        val energy = (energySum / samples).toFloat().coerceIn(0f, 1f)
+        val confidence = (confSum / samples).toFloat().coerceIn(0f, 1f)
+        motionVectorVariance += (energy - motionVectorVariance) * MOTION_EMA_NEW_WEIGHT
+        flowConfidenceEma += (confidence - flowConfidenceEma) * MOTION_EMA_NEW_WEIGHT
     }
 
     private fun renderPresentPass(snap: LiveVideoEnhancementSnapshot, alpha: Float) {
@@ -979,6 +1094,7 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform2f(prog.uniform("uInputSize"), curr.width.toFloat(), curr.height.toFloat())
         GLES20.glUniform1f(prog.uniform("uHasPair"), if (useAlignedPair) 1.0f else 0.0f)
         GLES20.glUniform1f(prog.uniform("uHasPrevFlow"), if (useAlignedPair && presentPairSeq >= 1) 1.0f else 0.0f)
+        GLES20.glUniform1f(prog.uniform("uFlowConfidence"), presentFlowConfidence)
         // El alpha que llega ya es el del motor (anclado a la entrega), así que
         // corresponde siempre al par que se está sintetizando. En modos EXACTOS
         // (2x/3x) se cuantiza a rebanadas equidistantes: el alpha continuo del
@@ -1447,6 +1563,18 @@ internal class VSyncMemcRenderer(
             -1.0f,  1.0f, 0.0f, 1.0f,
              1.0f,  1.0f, 0.0f, 1.0f
         )
+
+        /** Cada cuántos pares se mide movimiento/confianza del FBO grueso. */
+        private const val MOTION_SAMPLE_EVERY = 4
+
+        /** Paso de muestreo dentro del FBO grueso (px): promedia sin sesgo y barato. */
+        private const val MOTION_SAMPLE_STRIDE = 2
+
+        /** Velocidad máxima codificada en el FBO grueso (±48 px, ver shaders). */
+        private const val COARSE_MAX_VEL_PX = 48.0f
+
+        /** Peso del EMA de las métricas de movimiento (0..1). */
+        private const val MOTION_EMA_NEW_WEIGHT = 0.25f
     }
 }
 
