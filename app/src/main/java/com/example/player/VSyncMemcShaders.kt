@@ -512,7 +512,8 @@ internal object VSyncMemcShaders {
         varying vec2 vTexSamplingCoord;
 
         // Hash 2D sin ninguna función trascendental (solo fract/dot/mul/add):
-        // el grano tiene que ser ruido barato, no una llamada a sin().
+        // el grano tiene que ser ruido barato, no una llamada a la librería
+        // matemática del GPU.
         float hash12(vec2 p) {
             vec3 p3 = fract(vec3(p.xyx) * 0.1031);
             p3 += dot(p3, p3.yzx + 33.33);

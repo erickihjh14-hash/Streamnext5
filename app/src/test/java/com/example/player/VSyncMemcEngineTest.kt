@@ -202,7 +202,10 @@ class VSyncMemcEngineTest {
         // trayectoria a mitad del intervalo y originaba balanceo/vibración.
         assertFalse(present.contains("curvedAccel"))
         assertFalse(present.contains("curvedOffset"))
-        assertTrue(present.contains("occMask"))
+        // El escudo de disociación (occMask) vive en el SINTETIZADOR: el presente
+        // ya no deforma la imagen, solo consume la que C2 produjo.
+        assertFalse(present.contains("occMask"))
+        assertTrue(synth.contains("occMask"))
         // Gate por confianza + hold limpio: sin flujo fiable se muestra el
         // frame real más cercano en vez de deformar con ruido (barrido).
         assertTrue(present.contains("confGate"))
@@ -217,6 +220,10 @@ class VSyncMemcEngineTest {
         assertTrue(present.contains("extractHighlight"))
         assertTrue(present.contains("warpP"))
         assertTrue(present.contains("warpC"))
+        // El escudo de disociación (occMask) se calcula en el SINTETIZADOR: el
+        // presente ya no deforma, solo consume su salida.
+        assertFalse(present.contains("occMask"))
+        assertTrue(synth.contains("occMask"))
         assertFalse("El blur ya no debe muestrear uv sin deformar", present.contains("texture2D(uTexCurr, clamp(uv - blurVec"))
         assertFalse("El bloom ya no debe muestrear uv sin deformar", present.contains("texture2D(uTexCurr, clamp(uv + vec2( bStep.x"))
 

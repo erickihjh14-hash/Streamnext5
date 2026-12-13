@@ -265,7 +265,7 @@ object AstroCatalog {
             tipo = AstroCatalog.CelestialType.MULTI,
             descripcion = "Evento raro: planeta cruza el disco solar. Interpolación suave para movimiento planetario.",
             configMejorada = VideoEnhancementConfig(
-                frameInterpolation = FrameInterpolationMode.HZ_30,
+                frameInterpolation = FrameInterpolationMode.HZ_60,
                 dlssMode = DlssMode.BALANCED,
                 hdrMode = HdrMode.DYNAMIC,
                 motionBlurMode = MotionBlurMode.CINEMATIC,
@@ -300,7 +300,7 @@ object AstroCatalog {
                 highlightProtection = 0.85f,
                 edgeEnhancement = 0.6f,
                 enableInterpolation = true,
-                fallbackMode = FrameInterpolationMode.HZ_30
+                fallbackMode = FrameInterpolationMode.HZ_60
             ),
             iconoResId = 0,
             orden = 4
