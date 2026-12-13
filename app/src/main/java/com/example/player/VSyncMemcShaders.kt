@@ -293,8 +293,23 @@ internal object VSyncMemcShaders {
             float lC = calcLuma(texture2D(uTexCurr, uv).rgb);
             vec2 cdx = vec2(uCoarseTexelSize.x, 0.0);
             vec2 cdy = vec2(0.0, uCoarseTexelSize.y);
-            vec2 vAcc = decodeFlow48(fC.rg, maxVel) * (0.12 + 0.88 * fC.b);
+            vec2 vCenter = decodeFlow48(fC.rg, maxVel) * (0.12 + 0.88 * fC.b);
+            vec2 vAcc = vCenter;
             float wSum = 0.12 + 0.88 * fC.b;
+
+            // --- COMPETENCIA DE HIPÓTESIS (1/C) ---
+            // Los 4 vecinos del campo grueso no son "ruido que suavizar": en una
+            // frontera de movimiento son hipótesis REALES y distintas (el fondo y
+            // el objeto que cruza). Promediarlas da un vector que no corresponde a
+            // ningún objeto → el objeto se estira como goma. Aquí cada hipótesis se
+            // evalúa con su coste de consistencia bidireccional (1 tap extra por
+            // vecino: curr ya está muestrado) y gana solo si explica MUCHO mejor.
+            float costCenter = length(
+                texture2D(uTexCurr, uv).rgb -
+                texture2D(uTexPrev, clamp(uv - vCenter, vec2(0.0), vec2(0.9999))).rgb
+            );
+            float bestHypCost = costCenter;
+            vec2 bestHypVel = vCenter;
 
             vec2 offs[4];
             offs[0] = -cdx;
@@ -308,11 +323,29 @@ internal object VSyncMemcShaders {
                     float lDiff = calcLuma(texture2D(uTexCurr, nuv).rgb) - lC;
                     float edgeW = 1.0 / (1.0 + lDiff * lDiff * 180.0);
                     float w = 0.72 * edgeW * (0.25 + 0.75 * fN.b);
-                    vAcc += decodeFlow48(fN.rg, maxVel) * w;
+                    vec2 vN = decodeFlow48(fN.rg, maxVel) * (0.12 + 0.88 * fN.b);
+                    vAcc += vN * w;
                     wSum += w;
+                    float costN = length(
+                        texture2D(uTexCurr, nuv).rgb -
+                        texture2D(uTexPrev, clamp(nuv - vN, vec2(0.0), vec2(0.9999))).rgb
+                    );
+                    if (costN < bestHypCost) {
+                        bestHypCost = costN;
+                        bestHypVel = vN;
+                    }
                 }
             }
             vec2 vCoarse = vAcc / max(wSum, 0.0001);
+
+            // Adopta la hipótesis ganadora solo con ganancia CLARA (20% menos
+            // coste) y desacuerdo real (>1.5 px): si no, se queda el promedio, que
+            // es más suave y promedia mejor el ruido de cuantización.
+            float hypGain = bestHypCost / max(costCenter, 0.0001);
+            float hypGapPx = length((bestHypVel - vCoarse) / max(safeTexel, vec2(0.0001)));
+            if (hypGain < 0.80 && hypGapPx > 1.5) {
+                vCoarse = bestHypVel;
+            }
 
             // Fine Level 1 (+-5px tensor refinement around coarse block-match vector)
             vec2 uP1 = clamp(uv - vCoarse * 0.5, vec2(0.0), vec2(1.0));

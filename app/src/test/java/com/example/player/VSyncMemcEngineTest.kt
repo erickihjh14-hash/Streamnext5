@@ -153,6 +153,13 @@ class VSyncMemcEngineTest {
         assertTrue(fine.contains("refineTensorFlow"))
         assertTrue(fine.contains("fbErrPx"))
 
+        // Paso 1/C: competición de hipótesis en el fine-refine. En una frontera
+        // de movimiento los vecinos del campo grueso son hipótesis reales y
+        // distintas: promediarlas daba un vector que no es de ningún objeto
+        // (deformación de goma). Ahora gana la que explica el frame.
+        assertTrue(fine.contains("bestHypVel"))
+        assertTrue(fine.contains("hypGain < 0.80 && hypGapPx > 1.5"))
+
         // Pass C2 (síntesis): comparte el campo de movimiento estabilizado con el
         // presente — si cada uno calculase su propio vector, la fase del warp y
         // los gates se desalinearían (vibración).
