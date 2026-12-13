@@ -143,6 +143,7 @@ class VSyncMemcEngineTest {
         val coarse = VSyncMemcShaders.MEMC_COARSE_BLOCK_MATCH_FRAGMENT_SHADER
         val fine = VSyncMemcShaders.MEMC_FINE_REFINE_FRAGMENT_SHADER
         val present = VSyncMemcShaders.MEMC_VSYNC_PRESENT_FRAGMENT_SHADER
+        val synth = VSyncMemcShaders.MEMC_SYNTH_FRAGMENT_SHADER
 
         assertTrue(coarse.contains("blockSad5"))
         assertTrue(coarse.contains("48.0"))
@@ -176,7 +177,9 @@ class VSyncMemcEngineTest {
         // Pass C2 (síntesis): comparte el campo de movimiento estabilizado con el
         // presente — si cada uno calculase su propio vector, la fase del warp y
         // los gates se desalinearían (vibración).
-        val synth = VSyncMemcShaders.MEMC_SYNTH_FRAGMENT_SHADER
+        // Pass C2 (síntesis): comparte el campo de movimiento estabilizado con el
+        // presente — si cada uno calculase su propio vector, la fase del warp y
+        // los gates se desalinearían (vibración).
         assertTrue(synth.contains("gatherStabilizedMotion"))
         assertTrue(synth.startsWith("#version 100"))
         // El presente consume la síntesis: ya no deforma por su cuenta.
