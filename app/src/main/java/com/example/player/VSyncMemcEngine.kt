@@ -1095,6 +1095,8 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(prog.uniform("uAlpha"), shapedAlpha)
         GLES20.glUniform1f(prog.uniform("uInterpMethod"), interpMethodId.toFloat())
         GLES20.glUniform1f(prog.uniform("uWarpStrength"), warpStrength)
+        GLES20.glUniform1f(prog.uniform("uSplatTemp"), SYNTH_SPLAT_TEMP)
+        GLES20.glUniform1f(prog.uniform("uSplatQuality"), SYNTH_SPLAT_QUALITY)
         GLES20.glUniform1f(prog.uniform("uBypassPreview"), if (bypassPreview) 1.0f else 0.0f)
 
         drawQuad(prog.posHandle)
@@ -1674,6 +1676,24 @@ internal class VSyncMemcRenderer(
 
         /** Paso de muestreo dentro del FBO grueso (px): promedia sin sesgo y barato. */
         private const val MOTION_SAMPLE_STRIDE = 2
+
+        /**
+         * Temperatura del pesado suave de la síntesis context-aware (Pass C2).
+         * Coste = diferencia RGB entre extremos (0..1.7). T=0.22 → un coste de
+         * 0.22 pesa la mitad que el candidato perfecto: exigente, pero sin
+         * descartar de golpe al vecino bueno.
+         */
+        private const val SYNTH_SPLAT_TEMP = 0.22f
+
+        /**
+         * Nivel de búsqueda del sintetizador:
+         *   0 = solo warp bidireccional (2 taps)
+         *   1 = + 4 candidatos sobre la trayectoria (±25%/±50% del vector)
+         *   2 = + 4 candidatos perpendiculares SI la trayectoria no explica el
+         *       píxel (oclusión real). Es el valor por defecto: el gasto extra
+         *       solo se paga en las zonas que de verdad lo necesitan.
+         */
+        private const val SYNTH_SPLAT_QUALITY = 2.0f
 
         /** Velocidad máxima codificada en el FBO grueso (±48 px, ver shaders). */
         private const val COARSE_MAX_VEL_PX = 48.0f

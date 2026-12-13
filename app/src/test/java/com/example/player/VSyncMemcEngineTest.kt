@@ -164,6 +164,17 @@ class VSyncMemcEngineTest {
         assertTrue(present.contains("texture2D(uTexSynth, uv).rgb"))
         assertFalse(present.contains("vec3 realFrame = texture2D(uTexCurr, uv).rgb"))
 
+        // Paso 1/B: síntesis context-aware sobre la TRAYECTORIA real. Sustituye el
+        // warp de 2 taps por una mezcla de candidatos pesados por consistencia
+        // bidireccional — así el hueco se rellena con el contenido correcto, que
+        // siempre está desplazado sobre la propia línea de movimiento.
+        assertTrue(synth.contains("1.0 / (1.0 + cost * invTemp)"))
+        assertTrue(synth.contains("acc / max(wSum, 0.0001)"))
+        // Sin exp(): el peso es racional a propósito (coste transcendental).
+        assertFalse(synth.contains("exp("))
+        // Atajo para zonas sin movimiento: 2 taps, no 10.
+        assertTrue(synth.contains("if (speedPx < 0.75 || uSplatQuality < 0.5)"))
+
         // El arco de aceleración (curvedOffset) se eliminó: abombaba la
         // trayectoria a mitad del intervalo y originaba balanceo/vibración.
         assertFalse(present.contains("curvedAccel"))

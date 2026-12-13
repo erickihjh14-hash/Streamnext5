@@ -470,6 +470,8 @@ internal object VSyncMemcShaders {
         uniform float uAlpha;
         uniform float uInterpMethod;
         uniform float uWarpStrength;
+        uniform float uSplatTemp;   // Temperatura del pesado suave (menor = más exigente)
+        uniform float uSplatQuality; // 0 = solo warp, 1 = trayectoria, 2 = + perpendicular
         uniform float uBypassPreview;
         varying vec2 vTexSamplingCoord;
 
@@ -503,42 +505,109 @@ internal object VSyncMemcShaders {
                 return;
             }
 
-            // Métodos 0/1/2: warp bidireccional oclusión-consciente con la MISMA
-            // matemática que el present usaba antes (comportamiento preservado).
+            // Métodos 0/1/2: SÍNTESIS CONTEXT-AWARE por trayectoria.
+            //
+            // El warp bidireccional de 2 taps tiene un fallo estructural: confía
+            // en UN vector. Donde ese vector se queda corto o largo (fronteras de
+            // movimiento, disoclusiones, follaje) el muestreo cae donde NO está el
+            // contenido y aparece el hueco: parches congelados o estirados.
+            //
+            // Aquí, en vez de un único muestreo, se evalúan varios desplazamientos
+            // SOBRE LA PROPIA TRAYECTORIA (±25% y ±50% del vector) y se combinan
+            // con peso suave según lo bien que cada uno explica el frame (prev y
+            // curr coinciden ahí). El hueco se rellena solo porque el candidato
+            // correcto siempre está en la línea de movimiento.
             vec2 activeVel = vec2(0.0);
             float activeConf = 0.0;
             gatherStabilizedMotion(uv, safeTexel, maxVel, uHasPrevFlow, uWarpStrength, activeVel, activeConf);
 
             // Método 2 = Cubic Easy-Ease Bezier
             float effAlpha = (uInterpMethod > 1.5 && uInterpMethod < 2.5) ? (a * a * (3.0 - 2.0 * a)) : a;
+            float speedPx = length(activeVel / safeTexel);
 
-            vec2 uvP = clamp(uv - activeVel * effAlpha, vec2(0.0), vec2(1.0));
-            vec2 uvC = clamp(uv + activeVel * (1.0 - effAlpha), vec2(0.0), vec2(1.0));
-
+            vec2 uvP = clamp(uv - activeVel * effAlpha, vec2(0.0), vec2(0.9999));
+            vec2 uvC = clamp(uv + activeVel * (1.0 - effAlpha), vec2(0.0), vec2(0.9999));
             vec3 colP = texture2D(uTexPrev, uvP).rgb;
             vec3 colC = texture2D(uTexCurr, uvC).rgb;
 
-            // Disocclusion shield gentil: rampa ancha y fuerza 0.45 para que el
-            // fantasma se contenga sin escalón visible al desocluirse.
-            float warpDiff = length(colC - colP);
-            float occMask = smoothstep(0.16, 0.46, warpDiff) * (1.0 - activeConf * 0.55);
-            float wCurr = effAlpha;
-            if (occMask > 0.01) {
-                float snapCurr = smoothstep(0.25, 0.75, effAlpha);
-                wCurr = mix(effAlpha, snapCurr, occMask * 0.45);
+            // Consistencia bidireccional del candidato medido: es la que decide el
+            // peso de oclusión (disocclusion shield gentil, rampa ancha y 0.45).
+            float costC = length(colC - colP);
+            float occMaskC = smoothstep(0.16, 0.46, costC) * (1.0 - activeConf * 0.55);
+            float wCurrC = effAlpha;
+            if (occMaskC > 0.01) {
+                wCurrC = mix(effAlpha, smoothstep(0.25, 0.75, effAlpha), occMaskC * 0.45);
             }
-            rgb = mix(colP, colC, wCurr);
 
+            // Zona sin movimiento apreciable (planos fijos, diálogo, UI): la
+            // síntesis simple ya es correcta y gasta 2 taps en vez de 10. Mucho
+            // contenido real vive aquí, así que el ahorro es grande.
+            if (speedPx < 0.75 || uSplatQuality < 0.5) {
+                rgb = mix(colP, colC, wCurrC);
+                gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+                return;
+            }
+
+            // Peso suave RACIONAL (1 / (1 + cost/T)): un softmax sin usar ninguna
+            // función trascendental — restricción de rendimiento deliberada.
+            float invTemp = 1.0 / max(uSplatTemp, 0.0001);
+            vec3 acc = mix(colP, colC, wCurrC) * 1.15;  // prior al candidato medido
+            float wSum = 1.15;
+            float bestCost = costC;
+
+            // Cuatro candidatos sobre la trayectoria: ±0.25 y ±0.5 del vector.
+            float scales[4];
+            scales[0] = -0.5;
+            scales[1] = -0.25;
+            scales[2] =  0.25;
+            scales[3] =  0.5;
+            for (int i = 0; i < 4; i++) {
+                vec2 delta = activeVel * scales[i];
+                vec3 cP = texture2D(uTexPrev, clamp(uvP + delta, vec2(0.0), vec2(0.9999))).rgb;
+                vec3 cC = texture2D(uTexCurr, clamp(uvC + delta, vec2(0.0), vec2(0.9999))).rgb;
+                float cost = length(cC - cP);
+                bestCost = min(bestCost, cost);
+                float w = 1.0 / (1.0 + cost * invTemp);
+                float occMask = smoothstep(0.16, 0.46, cost) * (1.0 - activeConf * 0.55);
+                float wCurr = effAlpha;
+                if (occMask > 0.01) {
+                    wCurr = mix(effAlpha, smoothstep(0.25, 0.75, effAlpha), occMask * 0.45);
+                }
+                acc += mix(cP, cC, wCurr) * w;
+                wSum += w;
+            }
+
+            // Si NI a lo largo de la trayectoria se explica el píxel, la oclusión
+            // es real: el contenido no está en la línea de movimiento. Solo
+            // entonces se abre la búsqueda perpendicular (±25% y ±50%), que es
+            // donde de verdad se paga el gasto extra.
+            if (uSplatQuality > 1.5 && bestCost > 0.12) {
+                vec2 vPerp = vec2(-activeVel.y, activeVel.x);
+                for (int i = 0; i < 4; i++) {
+                    float sMag = (i < 2) ? 0.25 : 0.5;
+                    float sSign = (i % 2 == 0) ? 1.0 : -1.0;
+                    vec2 delta = vPerp * sMag * sSign;
+                    vec3 cP = texture2D(uTexPrev, clamp(uvP + delta, vec2(0.0), vec2(0.9999))).rgb;
+                    vec3 cC = texture2D(uTexCurr, clamp(uvC + delta, vec2(0.0), vec2(0.9999))).rgb;
+                    float cost = length(cC - cP);
+                    bestCost = min(bestCost, cost);
+                    float w = 1.0 / (1.0 + cost * invTemp);
+                    float occMask = smoothstep(0.16, 0.46, cost) * (1.0 - activeConf * 0.55);
+                    float wCurr = effAlpha;
+                    if (occMask > 0.01) {
+                        wCurr = mix(effAlpha, smoothstep(0.25, 0.75, effAlpha), occMask * 0.45);
+                    }
+                    acc += mix(cP, cC, wCurr) * w;
+                    wSum += w;
+                }
+            }
+
+            rgb = acc / max(wSum, 0.0001);
             gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
         }
     """.trimIndent()
 
-    /**
-     * Pass D (Runs on EVERY 60 / 90 / 120 / 144 Hz Hardware VSync tick!):
-     * Motion-Compensated Occlusion-Aware Curved Synthesis + Fused DLSS 4K / FSR Edge / Deblock /
-     * Deband / HDR Dynamic Tone Mapping / Visible Bloom / Fused Motion Blur / Night Warmth.
-     */
-    val MEMC_VSYNC_PRESENT_FRAGMENT_SHADER: String = """
+        val MEMC_VSYNC_PRESENT_FRAGMENT_SHADER: String = """
         #version 100
         #ifdef GL_FRAGMENT_PRECISION_HIGH
         precision highp float;
