@@ -132,8 +132,9 @@ class VSyncMemcEngineTest {
     @Test
     fun vsyncMemcShadersAndLiveSnapshot_verifyGlsl100ZeroExpAndFullMemcPipeline() {
         val shaders = VSyncMemcShaders.allShadersForVerification()
-        // 9: suite MEMC + los 2 shaders de copia del hilo de flujo
-        assertEquals(9, shaders.size)
+        // 10: suite MEMC + Pass C2 (síntesis) + los 2 shaders de copia del hilo de flujo
+        assertEquals(10, shaders.size)
+        assertTrue(shaders.contains(VSyncMemcShaders.MEMC_SYNTH_FRAGMENT_SHADER))
         shaders.forEachIndexed { idx, src ->
             assertTrue("Shader $idx must start with #version 100", src.startsWith("#version 100"))
             assertFalse("Shader $idx must not use slow exp()", src.contains("exp("))
@@ -151,6 +152,17 @@ class VSyncMemcEngineTest {
 
         assertTrue(fine.contains("refineTensorFlow"))
         assertTrue(fine.contains("fbErrPx"))
+
+        // Pass C2 (síntesis): comparte el campo de movimiento estabilizado con el
+        // presente — si cada uno calculase su propio vector, la fase del warp y
+        // los gates se desalinearían (vibración).
+        val synth = VSyncMemcShaders.MEMC_SYNTH_FRAGMENT_SHADER
+        assertTrue(synth.contains("gatherStabilizedMotion"))
+        assertTrue(synth.startsWith("#version 100"))
+        // El presente consume la síntesis: ya no deforma por su cuenta.
+        assertTrue(present.contains("uTexSynth"))
+        assertTrue(present.contains("texture2D(uTexSynth, uv).rgb"))
+        assertFalse(present.contains("vec3 realFrame = texture2D(uTexCurr, uv).rgb"))
 
         // El arco de aceleración (curvedOffset) se eliminó: abombaba la
         // trayectoria a mitad del intervalo y originaba balanceo/vibración.

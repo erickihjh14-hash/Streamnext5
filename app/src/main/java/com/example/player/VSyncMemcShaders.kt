@@ -82,6 +82,8 @@ internal object VSyncMemcShaders {
             return sign(d) * (d * d) * maxVel;
         }
 
+
+
         float blockSad5(vec2 uv, vec2 vel, vec2 patchStep) {
             vec2 uP = clamp(uv - vel * 0.5, vec2(0.0), vec2(1.0));
             vec2 uC = clamp(uv + vel * 0.5, vec2(0.0), vec2(1.0));
@@ -350,6 +352,188 @@ internal object VSyncMemcShaders {
     """.trimIndent()
 
     /**
+     * GLSL compartido por el pass de SÍNTESIS (MEMC_SYNTH_FRAGMENT_SHADER) y el
+     * pass de PRESENTACIÓN (MEMC_VSYNC_PRESENT_FRAGMENT_SHADER).
+     *
+     * Concentra el campo de movimiento estabilizado — gather bilateral de 5 taps
+     * sobre el flujo entregado + estabilización temporal continua + zona muerta
+     * suave + gate de confianza — para que ambos passes calculen EXACTAMENTE el
+     * mismo vector y no se desalineen (uno sintetiza, el otro guía el blur/bloom
+     * y los gates espaciales con ese mismo vector).
+     *
+     * Requiere que el shader huésped declare:
+     *   uniform sampler2D uTexFlow; uniform sampler2D uTexCurr; uniform sampler2D uTexPrevFlow;
+     *   uniform vec2 uFlowTexelSize;
+     * y reciba texel (tamaño de píxel del VIDEO, para los gates en píxeles reales).
+     */
+    val MOTION_GATHER_GLSL: String = """
+        float calcLuma(vec3 c) {
+            return dot(c, vec3(0.299, 0.587, 0.114));
+        }
+
+        vec2 decodeFlow48(vec2 enc, vec2 maxVel) {
+            vec2 d = enc * 2.0 - 1.0;
+            return sign(d) * (d * d) * maxVel;
+        }
+
+        // Campo de flujo final: gather bilateral (5 taps) + estabilización temporal
+        // continua + zona muerta suave + gate de confianza ancho, y al final la
+        // fuerza de interpolación del usuario (warpStrength) — que debe aplicarse
+        // AQUÍ para que el sintetizador y el present midan la misma velocidad.
+        void gatherStabilizedMotion(
+            vec2 uv, vec2 texel, vec2 maxVel, float hasPrevFlow, float warpStrength,
+            inout vec2 velOut, inout float confOut
+        ) {
+            vec4 fRaw = texture2D(uTexFlow, uv);
+            vec3 currBase = texture2D(uTexCurr, uv).rgb;
+            float lBase = calcLuma(currBase);
+
+            vec2 vAcc = decodeFlow48(fRaw.rg, maxVel) * (0.12 + 0.88 * fRaw.b);
+            float cAcc = fRaw.b * (0.12 + 0.88 * fRaw.b);
+            float wSum = 0.12 + 0.88 * fRaw.b;
+
+            vec2 fOffs[4];
+            fOffs[0] = -vec2(uFlowTexelSize.x, 0.0);
+            fOffs[1] =  vec2(uFlowTexelSize.x, 0.0);
+            fOffs[2] = -vec2(0.0, uFlowTexelSize.y);
+            fOffs[3] =  vec2(0.0, uFlowTexelSize.y);
+            for (int i = 0; i < 4; i++) {
+                vec2 nuv = clamp(uv + fOffs[i], vec2(0.0), vec2(1.0));
+                vec4 fN = texture2D(uTexFlow, nuv);
+                if (fN.a < 0.5) {
+                    float lDiff = calcLuma(texture2D(uTexCurr, nuv).rgb) - lBase;
+                    float eW = 1.0 / (1.0 + lDiff * lDiff * 180.0);
+                    float w = 0.65 * eW * (0.25 + 0.75 * fN.b);
+                    vAcc += decodeFlow48(fN.rg, maxVel) * w;
+                    cAcc += fN.b * w;
+                    wSum += w;
+                }
+            }
+            vec2 vel = vAcc / max(wSum, 0.0001);
+            float conf = clamp(cAcc / max(wSum, 0.0001), 0.12, 1.0);
+
+            // Estabilización TEMPORAL continua: el peso cae de forma continua con
+            // la discrepancia entre el flujo actual y el del par anterior (antes
+            // era binario y cruzaba el umbral de golpe = jitter visible).
+            if (hasPrevFlow > 0.5) {
+                vec4 prevRaw = texture2D(uTexPrevFlow, uv);
+                if (prevRaw.a < 0.5) {
+                    vec2 prevVel = decodeFlow48(prevRaw.rg, maxVel) * (0.45 + 0.55 * prevRaw.b);
+                    float agreePx = length((vel - prevVel) / max(texel, vec2(0.0001)));
+                    float blend = 0.45 * (1.0 - smoothstep(1.5, 4.0, agreePx));
+                    vel = mix(vel, prevVel, blend);
+                }
+            }
+
+            // Zona muerta SUAVE (antes corte duro → paneos lentos que se congelaban
+            // y arrancaban a saltos: parches "vacíos").
+            float spdPx = length(vel / max(texel, vec2(0.0001)));
+            vel *= smoothstep(0.12, 0.5, spdPx);
+
+            // Gate por confianza amplio y gentil (antes con cleanHold → huecos
+            // "vacíos" y popping en sus bordes).
+            float confGate = smoothstep(0.10, 0.65, conf);
+            vel *= (0.35 + 0.65 * confGate);
+            vel *= clamp(warpStrength, 0.0, 1.5);
+
+            velOut = vel;
+            confOut = conf;
+        }
+    """.trimIndent()
+
+    /**
+     * Pass C2 — SÍNTESIS de movimiento (corre en cada tick de vsync, a 1/2 res).
+     *
+     * Separada del pass de presentación (fase 1, paso A): aquí vive todo el
+     * trabajo de movimiento, y aquí es donde aterrizan las mejoras de calidad
+     * (softmax splatting, multi-hipótesis, capa de realismo). El presente solo
+     * consume su salida como textura base y encima aplica los efectos.
+     *
+     * Su salida cubre el frame completo del vídeo (RGBA8) y el presente la
+     * remuestrea a resolución de superficie.
+     */
+    val MEMC_SYNTH_FRAGMENT_SHADER: String = """
+        #version 100
+        #ifdef GL_FRAGMENT_PRECISION_HIGH
+        precision highp float;
+        #else
+        precision mediump float;
+        #endif
+        uniform sampler2D uTexPrev;
+        uniform sampler2D uTexCurr;
+        uniform sampler2D uTexFlow;
+        uniform sampler2D uTexPrevFlow;
+        uniform vec2 uTexelSize;      // Tamaño de píxel del VÍDEO (gates en px reales)
+        uniform vec2 uFlowTexelSize;  // Tamaño de texel del flujo entregado
+        uniform float uHasPair;
+        uniform float uHasPrevFlow;
+        uniform float uAlpha;
+        uniform float uInterpMethod;
+        uniform float uWarpStrength;
+        uniform float uBypassPreview;
+        varying vec2 vTexSamplingCoord;
+
+        $MOTION_GATHER_GLSL
+
+        void main() {
+            vec2 uv = vTexSamplingCoord;
+            vec2 safeTexel = max(uTexelSize, vec2(0.0001));
+            vec2 maxVel = safeTexel * 48.0;
+            vec3 rgb = texture2D(uTexCurr, uv).rgb;
+
+            if (uBypassPreview > 0.5 || uHasPair < 0.5) {
+                gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+                return;
+            }
+
+            vec4 fRaw = texture2D(uTexFlow, uv);
+            float a = clamp(uAlpha, 0.0, 1.0);
+
+            // Corte de escena: sin sintetizar, se muestra el extremo más cercano.
+            if (fRaw.a > 0.5) {
+                rgb = (a < 0.5) ? texture2D(uTexPrev, uv).rgb : texture2D(uTexCurr, uv).rgb;
+                gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+                return;
+            }
+
+            // Método 3: mezcla temporal directa, sin deformar.
+            if (uInterpMethod > 2.5) {
+                rgb = mix(texture2D(uTexPrev, uv).rgb, texture2D(uTexCurr, uv).rgb, a);
+                gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+                return;
+            }
+
+            // Métodos 0/1/2: warp bidireccional oclusión-consciente con la MISMA
+            // matemática que el present usaba antes (comportamiento preservado).
+            vec2 activeVel = vec2(0.0);
+            float activeConf = 0.0;
+            gatherStabilizedMotion(uv, safeTexel, maxVel, uHasPrevFlow, uWarpStrength, activeVel, activeConf);
+
+            // Método 2 = Cubic Easy-Ease Bezier
+            float effAlpha = (uInterpMethod > 1.5 && uInterpMethod < 2.5) ? (a * a * (3.0 - 2.0 * a)) : a;
+
+            vec2 uvP = clamp(uv - activeVel * effAlpha, vec2(0.0), vec2(1.0));
+            vec2 uvC = clamp(uv + activeVel * (1.0 - effAlpha), vec2(0.0), vec2(1.0));
+
+            vec3 colP = texture2D(uTexPrev, uvP).rgb;
+            vec3 colC = texture2D(uTexCurr, uvC).rgb;
+
+            // Disocclusion shield gentil: rampa ancha y fuerza 0.45 para que el
+            // fantasma se contenga sin escalón visible al desocluirse.
+            float warpDiff = length(colC - colP);
+            float occMask = smoothstep(0.16, 0.46, warpDiff) * (1.0 - activeConf * 0.55);
+            float wCurr = effAlpha;
+            if (occMask > 0.01) {
+                float snapCurr = smoothstep(0.25, 0.75, effAlpha);
+                wCurr = mix(effAlpha, snapCurr, occMask * 0.45);
+            }
+            rgb = mix(colP, colC, wCurr);
+
+            gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+        }
+    """.trimIndent()
+
+    /**
      * Pass D (Runs on EVERY 60 / 90 / 120 / 144 Hz Hardware VSync tick!):
      * Motion-Compensated Occlusion-Aware Curved Synthesis + Fused DLSS 4K / FSR Edge / Deblock /
      * Deband / HDR Dynamic Tone Mapping / Visible Bloom / Fused Motion Blur / Night Warmth.
@@ -370,6 +554,7 @@ internal object VSyncMemcShaders {
         uniform vec2 uInputSize;
         uniform float uHasPair;
         uniform float uHasPrevFlow;
+        uniform sampler2D uTexSynth; // Imagen ya sintetizada por el Pass C2
         uniform float uFlowConfidence; // NUEVO: confianza del flujo para blending
         uniform float uAlpha;
         uniform float uInterpMethod;
@@ -393,10 +578,6 @@ internal object VSyncMemcShaders {
         uniform float uBypassPreview;
         varying vec2 vTexSamplingCoord;
 
-        float calcLuma(vec3 c) {
-            return dot(c, vec3(0.299, 0.587, 0.114));
-        }
-
         // Extracción de altas luces para bloom: solo el exceso sobre el umbral
         // (por canal más brillante, preserva neón/fuego), suave en el codo.
         vec3 extractHighlight(vec3 c, float threshold) {
@@ -405,10 +586,7 @@ internal object VSyncMemcShaders {
             return c * mask;
         }
 
-        vec2 decodeFlow48(vec2 enc, vec2 maxVel) {
-            vec2 d = enc * 2.0 - 1.0;
-            return sign(d) * (d * d) * maxVel;
-        }
+        $MOTION_GATHER_GLSL
 
         vec3 sampleCrisp(sampler2D tex, vec2 uv, vec2 tSize) {
             vec3 c = texture2D(tex, uv).rgb;
@@ -470,138 +648,31 @@ internal object VSyncMemcShaders {
                 isCut = fRaw.a > 0.5;
                 float a = clamp(uAlpha, 0.0, 1.0);
 
-                if (isCut) {
-                    rgb = (a < 0.5) ? texture2D(uTexPrev, uv).rgb : texture2D(uTexCurr, uv).rgb;
-                } else if (uInterpMethod > 2.5) {
-                    // Method 3: Direct temporal blend
-                    rgb = mix(texture2D(uTexPrev, uv).rgb, texture2D(uTexCurr, uv).rgb, a);
-                } else {
-                    // Edge-guided 5-tap bilateral flow gather keeps actor/edge boundaries crisp
-                    vec3 currBase = texture2D(uTexCurr, uv).rgb;
-                    float lBase = calcLuma(currBase);
-                    vec2 fdx = vec2(uFlowTexelSize.x, 0.0);
-                    vec2 fdy = vec2(0.0, uFlowTexelSize.y);
-                    vec2 vAcc = decodeFlow48(fRaw.rg, maxVel) * (0.12 + 0.88 * fRaw.b);
-                    float cAcc = fRaw.b * (0.12 + 0.88 * fRaw.b);
-                    float wSum = 0.12 + 0.88 * fRaw.b;
-
-                    vec2 fOffs[4];
-                    fOffs[0] = -fdx;
-                    fOffs[1] =  fdx;
-                    fOffs[2] = -fdy;
-                    fOffs[3] =  fdy;
-                    for (int i = 0; i < 4; i++) {
-                        vec2 nuv = clamp(uv + fOffs[i], vec2(0.0), vec2(1.0));
-                        vec4 fN = texture2D(uTexFlow, nuv);
-                        if (fN.a < 0.5) {
-                            float lDiff = calcLuma(texture2D(uTexCurr, nuv).rgb) - lBase;
-                            float eW = 1.0 / (1.0 + lDiff * lDiff * 180.0);
-                            float w = 0.65 * eW * (0.25 + 0.75 * fN.b);
-                            vAcc += decodeFlow48(fN.rg, maxVel) * w;
-                            cAcc += fN.b * w;
-                            wSum += w;
-                        }
-                    }
-                    activeVel = vAcc / max(wSum, 0.0001);
-                    activeConf = clamp(cAcc / max(wSum, 0.0001), 0.12, 1.0);
-
-                    // Estabilización TEMPORAL continua del campo: ANTES era
-                    // binaria (0.45 si coincidían a <2.5px, 0 en caso contrario):
-                    // al cruzar el umbral el campo saltaba de golpe frame a frame
-                    // = jitter visible. Ahora el peso cae de forma continua con
-                    // la discrepancia: a pleno acuerdo estabiliza 0.45, y donde
-                    // el movimiento es realmente nuevo se desvanece sin salto.
-                    if (uHasPrevFlow > 0.5) {
-                        vec4 prevRaw = texture2D(uTexPrevFlow, uv);
-                        if (prevRaw.a < 0.5) {
-                            vec2 prevVel = decodeFlow48(prevRaw.rg, maxVel) * (0.45 + 0.55 * prevRaw.b);
-                            // Discrepancias medidas en PÍXELES (normalizado por texel)
-                            float agreePx = length((activeVel - prevVel) / safeTexel);
-                            float blend = 0.45 * (1.0 - smoothstep(1.5, 4.0, agreePx));
-                            activeVel = mix(activeVel, prevVel, blend);
-                        }
-                    }
-
-                    // Zona muerta SUAVE: ANTES un corte duro a 0.5px ponía la
-                    // velocidad a cero de golpe — el paneo lento se congelaba y
-                    // luego saltaba (parches "vacíos" que de pronto arrancan).
-                    // Ahora el desplazamiento sub-píxel se atenúa de forma
-                    // continua: el ruido de cuantización quieto sigue quieto,
-                    // pero el movimiento lento entra y sale sin escalón.
-                    float spdPx = length(activeVel / safeTexel);
-                    float deadAtt = smoothstep(0.12, 0.5, spdPx);
-                    activeVel *= deadAtt;
-
-                    // Gate por confianza AMPLIO y GENTIL: donde el flujo no es
-                    // fiable (follaje, detalle fino, oclusiones) su vector es en
-                    // parte ruido de cuantización/bloque — deformar con él al
-                    // 100% barría la imagen. ANTES además se mezclaba el
-                    // resultado con el frame real SIN deformar (cleanHold): eso
-                    // dejaba parches congelados dentro de zonas en movimiento —
-                    // los huecos "vacíos" y el popping al cruzar el borde del
-                    // gate. Ahora SOLO se amortigua la velocidad (piso 0.35) con
-                    // una rampa ancha (0.10→0.65): la síntesis se mueve siempre
-                    // en todas partes, un poco menos donde no hay confianza —
-                    // sin huecos, sin congelados, sin escalones.
-                    float confGate = smoothstep(0.10, 0.65, activeConf);
-                    activeVel *= (0.35 + 0.65 * confGate);
-
-                    // Fuerza de interpolación en vivo: 0 = sin deformar (frame
-                    // actual limpio), 1 = flujo completo.
-                    activeVel *= clamp(uWarpStrength, 0.0, 1.5);
-
-                    // Effective interpolation phase (Method 2 = Cubic Easy-Ease Bezier)
-                    float effAlpha = (uInterpMethod > 1.5 && uInterpMethod < 2.5)
-                        ? (a * a * (3.0 - 2.0 * a))
-                        : a;
-
-                    // SIN arco curvo de aceleración: el término anterior
-                    // (activeVel - velPrev) * 0.5*a*(1-a) * 0.55 desplazaba
-                    // AMBOS extremos en la misma dirección a mitad del
-                    // intervalo y devolvía el desplazamiento a cero en los
-                    // extremos: en cualquier aceleración (paneos que arrancan
-                    // o frenan) el objeto se abombaba lateralmente a mitad de
-                    // camino y volvía — balanceo visible, otra fuente de
-                    // "vibración". La interpolación correcta entre dos frames
-                    // reales es lineal con el flujo entre ellos; la
-                    // aceleración ya viene implícita en los flujos de los
-                    // pares siguientes.
-                    vec2 uvP = clamp(uv - activeVel * effAlpha, vec2(0.0), vec2(1.0));
-                    vec2 uvC = clamp(uv + activeVel * (1.0 - effAlpha), vec2(0.0), vec2(1.0));
+                if (!isCut && uInterpMethod < 2.5) {
+                    // El movimiento estabilizado vivo en el Pass C2
+                    // (MEMC_SYNTH_FRAGMENT_SHADER): este vector decide la fase del
+                    // warp y guía blur/bpm y los gates espaciales. Se recalcula aquí
+                    // porque el presente necesita activo para sus propios medidores;
+                    // ambos passes comparten gatherStabilizedMotion, así que el
+                    // vector es idéntico al que usó el sintetizador.
+                    gatherStabilizedMotion(
+                        uv, safeTexel, maxVel, uHasPrevFlow, uWarpStrength,
+                        activeVel, activeConf
+                    );
+                    // Método 2 = Cubic Easy-Ease Bezier
+                    float effAlpha = (uInterpMethod > 1.5 && uInterpMethod < 2.5) ? (a * a * (3.0 - 2.0 * a)) : a;
+                    vec2 uvP = clamp(uv - activeVel * effAlpha, vec2(0.0), vec2(0.9999));
+                    vec2 uvC = clamp(uv + activeVel * (1.0 - effAlpha), vec2(0.0), vec2(0.9999));
                     warpP = uvP;
                     warpC = uvC;
-
-                    // Muestreo bilineal simple: el realce (sampleCrisp) sobre coordenadas
-                    // DEFORMADAS amplificaba el remuestreo del warp y hervía los
-                    // bordes frame a frame (vibración/shimmer). La nitidez fina
-                    // la pone el bloque DLSS/FSR, que sí corre sobre la imagen
-                    // final y no sobre taps desplazados.
-                    vec3 colP = texture2D(uTexPrev, uvP).rgb;
-                    vec3 colC = texture2D(uTexCurr, uvC).rgb;
-
-                    // Occlusion-aware disocclusion shield GENTIL: prefiere el
-                    // extremo más cercano en fase para no crear fantasmas en
-                    // bordes ocluidos, pero ANTES con fuerza 0.72 y rampa
-                    // estrecha (0.32→0.68) ese tirón se notaba como popping en
-                    // cada borde que se desocluía. Ahora rampa ancha y fuerza
-                    // 0.45: el fantasma se contiene sin escalón visible.
-                    float warpDiff = length(colC - colP);
-                    float occMask = smoothstep(0.16, 0.46, warpDiff) * (1.0 - activeConf * 0.55);
-                    float wCurr = effAlpha;
-                    if (occMask > 0.01) {
-                        float snapCurr = smoothstep(0.25, 0.75, effAlpha);
-                        wCurr = mix(effAlpha, snapCurr, occMask * 0.45);
-                    }
-                    rgb = mix(colP, colC, wCurr);
-
-                    // SIN cleanHold: mezclar con el frame real sin deformar en
-                    // zonas de baja confianza era la causa N°1 de los frames
-                    // "vacíos" (parches quietos dentro del movimiento) y del
-                    // popping en sus bordes. La amortiguación de velocidad del
-                    // gate ya contiene el barrido; la síntesis se presenta
-                    // completa en todas partes → movimiento continuo y real.
                 }
             }
+
+            // La imagen SINTETIZADA llega como textura (Pass C2 a 1/2 res): el
+            // presente ya no deforma nada — solo la remuestrea y le aplica los
+            // efectos. Fases 1/B y 1/D sustituirán ese synth por splatting suave
+            // y la capa de realismo.
+            rgb = texture2D(uTexSynth, uv).rgb;
 
             // Fused Directional Motion Blur along the exact MEMC trajectory.
             // ANTES: las muestras salían de uTexCurr en uv SIN deformar → el blur
@@ -789,6 +860,7 @@ internal object VSyncMemcShaders {
         PRESENT_VERTEX_SHADER,
         MEMC_COARSE_BLOCK_MATCH_FRAGMENT_SHADER,
         MEMC_FINE_REFINE_FRAGMENT_SHADER,
+        MEMC_SYNTH_FRAGMENT_SHADER,
         MEMC_VSYNC_PRESENT_FRAGMENT_SHADER,
         TEXTURE_COPY_VERTEX_SHADER,
         TEXTURE_COPY_FRAGMENT_SHADER

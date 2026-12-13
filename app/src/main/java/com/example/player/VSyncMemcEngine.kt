@@ -127,6 +127,13 @@ internal class VSyncMemcRenderer(
     private var fineFlowProgram: CompiledProgram? = null
     private var presentProgram: CompiledProgram? = null
     private var textureCopyProgram: CompiledProgram? = null
+    /** Pass C2: síntesis de movimiento a 1/2 res, separada del presente. */
+    private var synthProgram: CompiledProgram? = null
+    /**
+     * FBO de salida del sintetizador (1/2 res del vídeo). Uno solo: lo escribe y
+     * lo consume el mismo tick de vsync, sin rotación. Se recrea con el vídeo.
+     */
+    private var synthSlot: GlFboSlot? = null
 
     private var oesTexId = 0
     private var dummyFlowTexId = 0
@@ -439,6 +446,10 @@ internal class VSyncMemcRenderer(
             presentProgram = compileProgram(
                 VSyncMemcShaders.PRESENT_VERTEX_SHADER,
                 VSyncMemcShaders.MEMC_VSYNC_PRESENT_FRAGMENT_SHADER
+            )
+            synthProgram = compileProgram(
+                VSyncMemcShaders.QUAD_VERTEX_SHADER,
+                VSyncMemcShaders.MEMC_SYNTH_FRAGMENT_SHADER
             )
             textureCopyProgram = compileProgram(
                 VSyncMemcShaders.TEXTURE_COPY_VERTEX_SHADER,
@@ -1029,6 +1040,66 @@ internal class VSyncMemcRenderer(
         flowConfidenceEma += (confidence - flowConfidenceEma) * MOTION_EMA_NEW_WEIGHT
     }
 
+    /**
+     * Pass C2 — SÍNTESIS de movimiento, separada de la presentación.
+     *
+     * Escribe en [synthSlot] (1/2 res) la imagen interpolada del par entregado
+     * con la fase `shapedAlpha`. El pass de presente la consume como textura base.
+     *
+     * Debe correr en el hilo de render con prev/curr/flow aún bindeados como
+     * texturas (los mismos IDs que usa el presente) y ANTES de abrir la ventana.
+     */
+    private fun synthesizeMotionPass(
+        prev: GlFboSlot,
+        curr: GlFboSlot,
+        flowTexId: Int,
+        prevFlowTexId: Int,
+        useAlignedPair: Boolean,
+        shapedAlpha: Float,
+        interpMethodId: Int,
+        warpStrength: Float,
+        bypassPreview: Boolean
+    ) {
+        val prog = synthProgram ?: return
+        val dst = synthSlot ?: return
+
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, dst.fboId)
+        GLES20.glViewport(0, 0, dst.width, dst.height)
+        GLES20.glUseProgram(prog.programId)
+
+        bindTexture2D(0, prev.texId, prog.uniform("uTexPrev"))
+        bindTexture2D(1, curr.texId, prog.uniform("uTexCurr"))
+        // Flujo entregado para ESTE par (o textura neutra si aún no hay).
+        bindTexture2D(
+            2,
+            if (useAlignedPair && flowTexId != 0) flowTexId else dummyFlowTexId,
+            prog.uniform("uTexFlow")
+        )
+        bindTexture2D(
+            3,
+            if (useAlignedPair && prevFlowTexId != 0) prevFlowTexId else dummyFlowTexId,
+            prog.uniform("uTexPrevFlow")
+        )
+
+        GLES20.glUniform2f(prog.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
+        GLES20.glUniform2f(
+            prog.uniform("uFlowTexelSize"),
+            1.0f / presentFlowWidth.coerceAtLeast(1),
+            1.0f / presentFlowHeight.coerceAtLeast(1)
+        )
+        GLES20.glUniform1f(prog.uniform("uHasPair"), if (useAlignedPair) 1.0f else 0.0f)
+        GLES20.glUniform1f(
+            prog.uniform("uHasPrevFlow"),
+            if (useAlignedPair && presentPairSeq >= 1) 1.0f else 0.0f
+        )
+        GLES20.glUniform1f(prog.uniform("uAlpha"), shapedAlpha)
+        GLES20.glUniform1f(prog.uniform("uInterpMethod"), interpMethodId.toFloat())
+        GLES20.glUniform1f(prog.uniform("uWarpStrength"), warpStrength)
+        GLES20.glUniform1f(prog.uniform("uBypassPreview"), if (bypassPreview) 1.0f else 0.0f)
+
+        drawQuad(prog.posHandle)
+    }
+
     private fun renderPresentPass(snap: LiveVideoEnhancementSnapshot, alpha: Float) {
         val prog = presentProgram ?: return
         val liveCurr = slotCurr ?: return
@@ -1055,6 +1126,47 @@ internal class VSyncMemcRenderer(
         val prevFineTexId = if (useAlignedPair) presentPrevFineTexId else 0
         val coarseFlowTexId = if (useAlignedPair) presentCoarseTexId else 0
         val coarseAsFlow = presentUseCoarseAsFlow
+        // Flujo activo del par entregado (grueso si el fino no cupo). Lo necesitan
+        // el pass de síntesis y el presente, así que se resuelve una sola vez.
+        val activeFlowTexId = if (useAlignedPair) {
+            if (coarseAsFlow) coarseFlowTexId else fineTexId
+        } else {
+            0
+        }
+
+        // Fase efectiva de interpolación: se calcula AQUÍ (antes del pass de
+        // síntesis) porque ambos passes necesitan exactamente el mismo alpha.
+        val shapedAlpha = when (val exact = snap.frameInterpolation.exactMidFrames) {
+            1, 2 -> {
+                // Mismo múltiplo limpio que pide el pacer al panel (p. ej. 30p en
+                // 120 Hz = 4 rebanadas): cuantizar solo a 2/3 daría pasos dobles.
+                val periodNs = if (presentPairPeriodNs > 0L) presentPairPeriodNs.toDouble()
+                else pacer.currentSourcePeriodNs()
+                val srcFps = (1_000_000_000.0 / periodNs).toFloat().coerceIn(12f, 120f)
+                val panelHz = maxOf(displayRefreshHz, panelMaxRefreshHz)
+                val cleanHz = VSyncPhasePacer.cleanPanelMultipleOutputHz(srcFps, exact, panelHz)
+                val slices = (cleanHz / srcFps).roundToInt().coerceAtLeast(exact + 1)
+                // Al paso más cercano (centrado), no por suelo: con fase de vsync
+                // arbitraria el suelo repetía/saltaba pasos de forma sistemática
+                // (el "tirón" periódico en modos exactos). Ver quantizeNearestMidPhase.
+                VSyncPhasePacer.quantizeNearestMidPhase(alpha.coerceIn(0.0f, 1.0f), slices)
+            }
+            else -> alpha.coerceIn(0.0f, 1.0f)
+        }
+
+        // Pass C2 (síntesis de movimiento, 1/2 res) ANTES de abrir la ventana: el
+        // presente solo remuestrea su salida y encima aplica los efectos.
+        synthesizeMotionPass(
+            prev = prev,
+            curr = curr,
+            flowTexId = activeFlowTexId,
+            prevFlowTexId = prevFineTexId,
+            useAlignedPair = useAlignedPair,
+            shapedAlpha = shapedAlpha,
+            interpMethodId = snap.interpolationMethod.shaderId,
+            warpStrength = snap.tuning.normalized().interpolationStrength.coerceIn(0f, 1.5f),
+            bypassPreview = snap.bypassPreview
+        )
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, surfaceWidth.coerceAtLeast(1), surfaceHeight.coerceAtLeast(1))
@@ -1076,13 +1188,12 @@ internal class VSyncMemcRenderer(
         bindTexture2D(0, prev.texId, prog.uniform("uTexPrev"))
         bindTexture2D(1, curr.texId, prog.uniform("uTexCurr"))
         // El flujo entregado para ESTE par (o textura neutra si aún no hay).
-        val activeFlowTexId = if (useAlignedPair) {
-            if (coarseAsFlow) coarseFlowTexId else fineTexId
-        } else {
-            0
-        }
         bindTexture2D(2, if (activeFlowTexId != 0) activeFlowTexId else dummyFlowTexId, prog.uniform("uTexFlow"))
         bindTexture2D(3, if (prevFineTexId != 0) prevFineTexId else dummyFlowTexId, prog.uniform("uTexPrevFlow"))
+        // Pass C2: la imagen ya sintetizada (1/2 res) es la base del presente.
+        // Sin slot (aún sin asignar) cae al frame actual: nunca a la textura
+        // neutra de flujo, que como imagen base sería basura.
+        bindTexture2D(4, synthSlot?.texId ?: curr.texId, prog.uniform("uTexSynth"))
 
         GLES20.glUniform2f(prog.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
         // Tamaño REAL del FBO de flujo entregado (antes se asumía 480x270 /
@@ -1100,23 +1211,6 @@ internal class VSyncMemcRenderer(
         // (2x/3x) se cuantiza a rebanadas equidistantes: el alpha continuo del
         // motor caía en instantes arbitrarios del intervalo (0, 0.42, 0.83…)
         // y el movimiento se sentía a tirones en vez de pasos parejos.
-        val shapedAlpha = when (val exact = snap.frameInterpolation.exactMidFrames) {
-            1, 2 -> {
-                // Mismo múltiplo limpio que pide el pacer al panel (p. ej. 30p en
-                // 120 Hz = 4 rebanadas): cuantizar solo a 2/3 daría pasos dobles.
-                val periodNs = if (presentPairPeriodNs > 0L) presentPairPeriodNs.toDouble()
-                else pacer.currentSourcePeriodNs()
-                val srcFps = (1_000_000_000.0 / periodNs).toFloat().coerceIn(12f, 120f)
-                val panelHz = maxOf(displayRefreshHz, panelMaxRefreshHz)
-                val cleanHz = VSyncPhasePacer.cleanPanelMultipleOutputHz(srcFps, exact, panelHz)
-                val slices = (cleanHz / srcFps).roundToInt().coerceAtLeast(exact + 1)
-                // Al paso más cercano (centrado), no por suelo: con fase de vsync
-                // arbitraria el suelo repetía/saltaba pasos de forma sistemática
-                // (el "tirón" periódico en modos exactos). Ver quantizeNearestMidPhase.
-                VSyncPhasePacer.quantizeNearestMidPhase(alpha.coerceIn(0.0f, 1.0f), slices)
-            }
-            else -> alpha.coerceIn(0.0f, 1.0f)
-        }
         GLES20.glUniform1f(prog.uniform("uAlpha"), shapedAlpha)
         GLES20.glUniform1f(prog.uniform("uInterpMethod"), snap.interpolationMethod.shaderId)
 
@@ -1268,6 +1362,13 @@ internal class VSyncMemcRenderer(
         presentPairSeq = -1
         hasPresentablePair = false; presentPairStartNs = 0L; presentPairPeriodNs = 0L; presentFlowWidth = 0; presentFlowHeight = 0
         presentUseCoarseAsFlow = false
+
+        // Pass C2 (síntesis) a 1/2 res: mismo tamaño que el flujo fino, así que el
+        // par de vídeo se muestrea 1:1 y el presente solo remuestrea hacia arriba.
+        val synthW = (targetW / 2).coerceIn(96, maxGlTextureSize)
+        val synthH = (targetH / 2).coerceIn(64, maxGlTextureSize)
+        synthSlot?.release()
+        synthSlot = createFboSlot(synthW, synthH)
     }
 
     /**
@@ -1418,10 +1519,14 @@ internal class VSyncMemcRenderer(
             slotPrev?.release()
             slotCurr?.release()
             slotQueued?.release()
+            synthSlot?.release()
+            synthSlot = null
             oesCaptureProgram?.delete()
             coarseFlowProgram?.delete()
             fineFlowProgram?.delete()
             presentProgram?.delete()
+            synthProgram?.delete()
+            synthProgram = null
             textureCopyProgram?.delete()
             textureCopyProgram = null
             if (oesTexId != 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(oesTexId), 0) }
