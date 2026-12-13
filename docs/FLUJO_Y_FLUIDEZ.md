@@ -106,3 +106,100 @@ Ambos desactivan la autocalibración (para que nada pise el perfil al entrar
 un stream). En [ConnectionStabilityPolicy] y [VSyncPhasePacer] están las
 políticas puras testeables detrás del watchdog de extracción y la rejilla
 temporal (v1.1.1).
+
+---
+
+# Pipeline MEMC v2 — síntesis separada y capa de realismo
+
+A partir de la versión actual el motor MEMC trabaja en **cinco passes** con la
+síntesis de movimiento separada de la presentación. El objetivo: que el frame
+sintetizado no se sienta "vacío ni simulado" sino como un frame más de la fuente.
+
+## Passes
+
+| Pass | Resolución | Cuándo | Qué hace |
+|---|---|---|---|
+| A — Captura OES | completa | por frame decodificado | copia el frame del decodificador a un slot |
+| B — Block-matching grueso | 1/4 | por par, hilo de flujo | SAD + diamante logarítmico (±48 px) + corte de escena |
+| C — Fine refine | 1/2 | por par, hilo de flujo | gather bilateral + tensor sub-píxel + **competición de hipótesis** |
+| **C2 — Síntesis** | **1/2** | **por vsync** | **síntesis context-aware + capa de realismo** |
+| D — Presente | completa | por vsync | remuestrea C2 y aplica DLSS/FSR/deblock/HDR/bloom |
+
+## Por qué C2 está separado (y a 1/2 res)
+
+Antes el presente deformaba la imagen **y** aplicaba todos los efectos en el
+mismo shader a resolución completa: los taps se los comían los efectos y no
+quedaba presupuesto para ningún algoritmo de movimiento ambicioso.
+
+Ahora C2 sintetiza a 1/2 res (mismo tamaño que el flujo fino: el par de vídeo se
+muestrea 1:1) y el presente solo la remuestrea y le pone los efectos encima.
+El presente perdió ~40 taps de trabajo de movimiento por tick.
+
+**`MOTION_GATHER_GLSL`** es el bloque GLSL compartido por C2 y el presente: si
+cada uno calculara su propio vector, la fase del warp y los gates se
+desalinearían y volvería la vibración.
+
+## Síntesis context-aware por trayectoria (adiós huecos vacíos)
+
+El warp bidireccional de 2 taps confiaba en **un** vector. Donde ese vector se
+queda corto o largo (fronteras de movimiento, disoclusiones, follaje) el muestreo
+caía donde **no** está el contenido y salía el parche congelado o estirado.
+
+Ahora se evalúan varios desplazamientos **sobre la propia trayectoria** (±25 % y
+±50 % del vector) y se combinan con peso suave según lo bien que cada uno explica
+el frame (prev y curr coinciden en el sitio correcto). El hueco se rellena solo,
+porque el candidato correcto siempre está en la línea de movimiento.
+
+- Peso **racional** `1/(1+coste/T)`: softmax sin `exp()`, que este motor prohíbe
+  por coste transcendental.
+- **Atajo por velocidad**: por debajo de 0,75 px/frame se queda el warp de 2 taps
+  (planos fijos, diálogo, UI) — la mayor parte del contenido real.
+- **Búsqueda perpendicular** solo si la trayectoria no explica el píxel
+  (oclusión real): ahí es donde de verdad se paga el gasto.
+
+Presupuesto: 2 taps en zonas quietas, 10 en movimiento, 18 solo en oclusión real.
+
+## Competición de hipótesis (fin de la deformación de goma)
+
+En una frontera de movimiento los 4 vecinos del campo grueso no son ruido que
+suavizar: son hipóteses reales y distintas (el fondo y el objeto que cruza).
+Promediarlas daba un vector que no corresponde a ningún objeto → el objeto se
+estiraba como goma. Cada hipótesis se evalúa ahora con su coste de consistencia
+bidireccional y se adopta solo con ganancia clara (20 % menos coste) y desacuerdo
+real (>1,5 px).
+
+## Capa de realismo
+
+Un frame sintetizado se delata por tres cosas, y las tres se corrigen en C2:
+
+1. **Obturador real** — la exposición se integra sobre una ventana centrada en la
+   fase del frame y de amplitud proporcional al movimiento real (ángulo base
+   ~126°). El valor final sigue la intensidad de *motion blur* del usuario: con el
+   blur apagado no se emborrona nada.
+2. **Paridad de detalle** — el warp remuestrea con bilineal, así que el sintetizado
+   sale más blando que sus vecinos. Se extrae la banda de alta frecuencia de
+   **ambos** extremos (en sus posiciones deformadas) y se reinyecte con el peso de
+   la fase.
+3. **Grano** — se devuelve textura de ruido con la magnitud que la propia fuente
+   tiene en ese punto, anclada a la escena (hash en la posición deformada), no a la
+   pantalla.
+
+## Constantes afinables
+
+Todas viven en el `companion object` de `VSyncMemcEngine`, para poder ajustarlas
+sin tocar GLSL:
+
+| Constante | Valor | Efecto |
+|---|---|---|
+| `SYNTH_SPLAT_TEMP` | 0.22 | exigencia del pesado suave (menor = más selectivo) |
+| `SYNTH_SPLAT_QUALITY` | 2 | 0 = solo warp, 1 = trayectoria, 2 = + perpendicular |
+| `SYNTH_SHUTTER_ANGLE` | 0.35 | ángulo de obturador base (~126°) |
+| `SYNTH_DETAIL_PARITY` | 0.32 | reinyección de banda alta (>0.5 da halos) |
+| `SYNTH_GRAIN` | 0.45 | textura de ruido copiada de la fuente |
+| `MOTION_SAMPLE_EVERY` / `MOTION_SAMPLE_STRIDE` | 4 / 2 | cadencia y paso del muestreo de movimiento |
+
+## Límite honesto
+
+Con fuente 24p en panel 120 Hz se pide 4:1. Ahí **ninguna** técnica se ve
+perfecta: para calidad máxima conviene limitar la interpolación a 2:1 y dejar el
+resto al panel.

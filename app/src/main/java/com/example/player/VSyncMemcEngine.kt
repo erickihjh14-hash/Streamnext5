@@ -1170,18 +1170,23 @@ internal class VSyncMemcRenderer(
         } else {
             0f
         }
-        synthesizeMotionPass(
-            prev = prev,
-            curr = curr,
-            flowTexId = activeFlowTexId,
-            prevFlowTexId = prevFineTexId,
-            useAlignedPair = useAlignedPair,
-            shapedAlpha = shapedAlpha,
-            interpMethodId = snap.interpolationMethod.shaderId,
-            warpStrength = snap.tuning.normalized().interpolationStrength.coerceIn(0f, 1.5f),
-            shutterAngle = shutterAngle,
-            bypassPreview = snap.bypassPreview
-        )
+        if (useAlignedPair) {
+            synthesizeMotionPass(
+                prev = prev,
+                curr = curr,
+                flowTexId = activeFlowTexId,
+                prevFlowTexId = prevFineTexId,
+                useAlignedPair = useAlignedPair,
+                shapedAlpha = shapedAlpha,
+                interpMethodId = snap.interpolationMethod.shaderId,
+                warpStrength = snap.tuning.normalized().interpolationStrength.coerceIn(0f, 1.5f),
+                shutterAngle = shutterAngle,
+                bypassPreview = snap.bypassPreview
+            )
+        }
+        // Sin par entregado el sintetizador se limitaría a copiar curr: se salta
+        // el pass y el presente muestrea curr directamente (mismo resultado,
+        // un dibujado menos por tick).
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, surfaceWidth.coerceAtLeast(1), surfaceHeight.coerceAtLeast(1))
@@ -1206,9 +1211,11 @@ internal class VSyncMemcRenderer(
         bindTexture2D(2, if (activeFlowTexId != 0) activeFlowTexId else dummyFlowTexId, prog.uniform("uTexFlow"))
         bindTexture2D(3, if (prevFineTexId != 0) prevFineTexId else dummyFlowTexId, prog.uniform("uTexPrevFlow"))
         // Pass C2: la imagen ya sintetizada (1/2 res) es la base del presente.
-        // Sin slot (aún sin asignar) cae al frame actual: nunca a la textura
-        // neutra de flujo, que como imagen base sería basura.
-        bindTexture2D(4, synthSlot?.texId ?: curr.texId, prog.uniform("uTexSynth"))
+        // Sin par (o sin slot aún asignado) el sintetizador no corrió y su salida
+        // sería obsoleta: se muestrea curr directamente, NUNCA la textura neutra
+        // de flujo, que como imagen base sería basura.
+        val synthBaseTexId = if (useAlignedPair) (synthSlot?.texId ?: curr.texId) else curr.texId
+        bindTexture2D(4, synthBaseTexId, prog.uniform("uTexSynth"))
 
         GLES20.glUniform2f(prog.uniform("uTexelSize"), 1.0f / curr.width, 1.0f / curr.height)
         // Tamaño REAL del FBO de flujo entregado (antes se asumía 480x270 /
