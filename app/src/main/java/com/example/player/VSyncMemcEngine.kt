@@ -1056,7 +1056,7 @@ internal class VSyncMemcRenderer(
         prevFlowTexId: Int,
         useAlignedPair: Boolean,
         shapedAlpha: Float,
-        interpMethodId: Int,
+        interpMethodId: Float,
         warpStrength: Float,
         shutterAngle: Float,
         bypassPreview: Boolean
@@ -1094,7 +1094,7 @@ internal class VSyncMemcRenderer(
             if (useAlignedPair && presentPairSeq >= 1) 1.0f else 0.0f
         )
         GLES20.glUniform1f(prog.uniform("uAlpha"), shapedAlpha)
-        GLES20.glUniform1f(prog.uniform("uInterpMethod"), interpMethodId.toFloat())
+        GLES20.glUniform1f(prog.uniform("uInterpMethod"), interpMethodId)
         GLES20.glUniform1f(prog.uniform("uWarpStrength"), warpStrength)
         GLES20.glUniform1f(prog.uniform("uSplatTemp"), SYNTH_SPLAT_TEMP)
         GLES20.glUniform1f(prog.uniform("uSplatQuality"), SYNTH_SPLAT_QUALITY)

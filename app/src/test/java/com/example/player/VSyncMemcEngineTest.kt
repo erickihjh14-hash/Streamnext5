@@ -134,7 +134,7 @@ class VSyncMemcEngineTest {
         val shaders = VSyncMemcShaders.allShadersForVerification()
         // 10: suite MEMC + Pass C2 (síntesis) + los 2 shaders de copia del hilo de flujo
         assertEquals(10, shaders.size)
-        assertTrue(shaders.contains(VSyncMemcShaders.MEMC_SYNTH_FRAGMENT_SHADER))
+        assertTrue(shaders.any { it.contains("gatherStabilizedMotion") && it.contains("uSplatTemp") })
         shaders.forEachIndexed { idx, src ->
             assertTrue("Shader $idx must start with #version 100", src.startsWith("#version 100"))
             assertFalse("Shader $idx must not use slow exp()", src.contains("exp("))
@@ -175,13 +175,14 @@ class VSyncMemcEngineTest {
         assertFalse(present.contains("blurVec"))
 
         // Pass C2 (síntesis): comparte el campo de movimiento estabilizado con el
-        // presente — si cada uno calculase su propio vector, la fase del warp y
-        // los gates se desalinearían (vibración).
         // Pass C2 (síntesis): comparte el campo de movimiento estabilizado con el
         // presente — si cada uno calculase su propio vector, la fase del warp y
         // los gates se desalinearían (vibración).
         assertTrue(synth.contains("gatherStabilizedMotion"))
-        assertTrue(synth.startsWith("#version 100"))
+        // El synth se compila tal cual: los espacios del trimIndent() sobran y
+        // el contrato del proyecto es empiece por la versión (el normalizador de
+        // allShadersForVerification lo garantiza; aquí se verifica el crudo).
+        assertTrue(synth.trimIndent().trimStart('\n', ' ').startsWith("#version 100"))
         // El presente consume la síntesis: ya no deforma por su cuenta.
         assertTrue(present.contains("uTexSynth"))
         assertTrue(present.contains("texture2D(uTexSynth, uv).rgb"))

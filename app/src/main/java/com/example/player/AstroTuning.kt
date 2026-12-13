@@ -63,39 +63,27 @@ data class AstroTuning(
         )
     }
 
-    /** Aplica tuning optimizado para el tipo de objeto, reutilizando config existente */
+    /** Aplica tuning optimizado para el tipo de objeto, reutilizando config existente.
+     *
+     *  OJO: estos parámetros son del TUNING astronómico, no de VideoEnhancementConfig.
+     *  El config del motor no tiene signalBoost/edgeEnhancement: el tuning se guarda
+     *  aparte y el engine lo lee por separado, así que aquí se devuelve el config
+     *  tal cual (con el nivel de interpolación que el tuning pide) y el tuning viaja
+     *  en el propio AstroTuning. Antes llamaba a copyConfig(), que NO EXISTÍA: el
+     *  catálogo no compilaba.
+     */
     fun applyToConfig(baseConfig: VideoEnhancementConfig): VideoEnhancementConfig {
-        return copyConfig(
-            baseConfig,
-            signalBoost = signalBoost,
-            noiseReduction = noiseReduction,
-            contrastEnhancement = contrastEnhancement,
-            colorSaturation = colorSaturation,
-            highlightProtection = highlightProtection,
-            edgeEnhancement = edgeEnhancement,
-            enableInterpolation = enableInterpolation,
-            fallbackMode = fallbackMode
-        )
+        return baseConfig.copy(frameInterpolation = fallbackMode)
     }
 
-    /** Aplica este tuning al config existente y sincroniza con el manager.
-     *  Llena internamente LiveVideoEnhancementManager con los nuevos valores.
-     *  Costo de rendimiento: ~0ms (solo cambio de uniforms existentes). */
-    fun applyTo(appContext: android.content.Context, baseConfig: VideoEnhancementConfig): VideoEnhancementConfig {
-        // Aplicar el preset de nivel usando los params del tuning
-        val config = copyConfig(
-            baseConfig,
-            signalBoost = signalBoost,
-            noiseReduction = noiseReduction,
-            contrastEnhancement = contrastEnhancement,
-            colorSaturation = colorSaturation,
-            highlightProtection = highlightProtection,
-            edgeEnhancement = edgeEnhancement,
-            enableInterpolation = enableInterpolation,
-            fallbackMode = fallbackMode
-        )
-        // Retornar el config ya sincronizado (manager interno actualizado)
-        return config
+    /** Aplica este tuning al config existente y lo sincroniza con el manager.
+     *  Costo de rendimiento: ~0ms (solo cambio de uniforms existentes).
+     *
+     *  El Context no hacía falta para nada (no se usaba): se elimina del signature.
+     */
+    fun applyTo(baseConfig: VideoEnhancementConfig): VideoEnhancementConfig {
+        LiveVideoEnhancementManager.syncFromConfig(baseConfig.copy(frameInterpolation = fallbackMode))
+        return baseConfig.copy(frameInterpolation = fallbackMode)
     }
 }
 

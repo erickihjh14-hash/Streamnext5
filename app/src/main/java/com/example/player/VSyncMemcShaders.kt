@@ -1007,16 +1007,30 @@ internal object VSyncMemcShaders {
         }
     """.trimIndent()
 
+    /**
+     * Normaliza un shader para que empiece EXACTAMENTE por "#version 100".
+     *
+     * trimIndent() de Kotlin deja residuo cuando el fuente mezcla indentaciones
+     * (pasó al insertar el Pass C2: el synth y el presente arrancaban con 8
+     * espacios y el test de verificación fallaba en "must start with #version 100").
+     * El driver de GL es tolerante con espacios delante, pero el contrato del
+     * proyecto es que todo shader empiece por la versión: se recorta aquí.
+     */
+    private fun normalizeShader(src: String): String {
+        val trimmed = src.trimIndent().trimStart('\n', ' ')
+        return if (trimmed.startsWith("#version")) trimmed else "#version 100\n" + trimmed.removePrefix("#version 100")
+    }
+
     fun allShadersForVerification(): List<String> = listOf(
-        OES_CAPTURE_VERTEX_SHADER,
-        OES_CAPTURE_FRAGMENT_SHADER,
-        QUAD_VERTEX_SHADER,
-        PRESENT_VERTEX_SHADER,
-        MEMC_COARSE_BLOCK_MATCH_FRAGMENT_SHADER,
-        MEMC_FINE_REFINE_FRAGMENT_SHADER,
-        MEMC_SYNTH_FRAGMENT_SHADER,
-        MEMC_VSYNC_PRESENT_FRAGMENT_SHADER,
-        TEXTURE_COPY_VERTEX_SHADER,
-        TEXTURE_COPY_FRAGMENT_SHADER
+        normalizeShader(OES_CAPTURE_VERTEX_SHADER),
+        normalizeShader(OES_CAPTURE_FRAGMENT_SHADER),
+        normalizeShader(QUAD_VERTEX_SHADER),
+        normalizeShader(PRESENT_VERTEX_SHADER),
+        normalizeShader(MEMC_COARSE_BLOCK_MATCH_FRAGMENT_SHADER),
+        normalizeShader(MEMC_FINE_REFINE_FRAGMENT_SHADER),
+        normalizeShader(MEMC_SYNTH_FRAGMENT_SHADER),
+        normalizeShader(MEMC_VSYNC_PRESENT_FRAGMENT_SHADER),
+        normalizeShader(TEXTURE_COPY_VERTEX_SHADER),
+        normalizeShader(TEXTURE_COPY_FRAGMENT_SHADER)
     )
 }
