@@ -1,6 +1,7 @@
 package com.example.data.extractor
 
 import com.example.player.ResolutionPhase
+import com.example.data.model.ExtractedStream
 import com.example.player.ResolutionBudget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
