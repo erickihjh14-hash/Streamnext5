@@ -14,6 +14,7 @@ import com.example.player.ResolutionPhase
 import com.example.player.StreamResolutionBus
 import com.example.data.extractor.FastApiHostFamily
 import com.example.data.extractor.StreamWarmupEngine
+import com.example.data.extractor.StreamWarmupSettings
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -69,20 +70,26 @@ class VideoStreamExtractor(
     }
 
     /**
-     * Contexto de precalentado. Arranca DESACTIVADO a proposito: sin el visto
-     * bueno de la app (que sabe si hay WiFi o si el usuario permite gastar datos)
-     * no se resuelve nada por adelantado. La UI lo fija con [setWarmupContext].
+     * Contexto de precalentado: GLOBAL al proceso (StreamWarmupSettings), no por
+     * instancia. Lo fija MainActivity una vez al arrancar leyendo la conectividad
+     * real; mientras nadie lo fije, arranca desactivado y no se quema nada.
      */
-    @Volatile private var warmupContext = StreamWarmupPlanner.WarmupContext(warmupEnabled = false)
+    private val warmupContext: StreamWarmupPlanner.WarmupContext
+        get() = StreamWarmupSettings.current()
 
     /** Scope de aplicacion para el precalentado (nunca bloquea al usuario). */
     private val warmupScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
     )
 
-    /** La UI llama al arrancar (y cuando cambia la red) para autorizar el prewarm. */
+    /** Fija el contexto de precalentado para TODO el proceso. */
     fun setWarmupContext(context: StreamWarmupPlanner.WarmupContext) {
-        warmupContext = context
+        StreamWarmupSettings.update(context)
+    }
+
+    /** Detecta la conectividad real y autoriza (o no) el precalentado. */
+    fun refreshWarmupFromConnectivity(appContext: android.content.Context) {
+        StreamWarmupSettings.refreshFromConnectivity(appContext)
     }
 
     private data class DiscoveredServer(

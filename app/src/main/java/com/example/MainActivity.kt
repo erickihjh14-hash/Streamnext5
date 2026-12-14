@@ -186,6 +186,11 @@ class MainActivity : ComponentActivity() {
             com.example.core.ProtectionShieldManager.init(this@MainActivity)
             com.example.core.SourceHealthScanner.init(this@MainActivity)
             com.example.data.addons.ExternalAddonManager.init(this@MainActivity)
+            // Pre-resolucion: autoriza (o no) el precalentamiento leyendo la red
+            // real. Sin esto el prewarm quedaba apagado y no se notaba mejora.
+            runCatching {
+                com.example.data.extractor.StreamWarmupSettings.refreshFromConnectivity(this@MainActivity)
+            }
         }
     }
 
