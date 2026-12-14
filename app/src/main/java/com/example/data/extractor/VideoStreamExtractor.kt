@@ -13,6 +13,7 @@ import com.example.player.ResolutionBudget
 import com.example.player.ResolutionPhase
 import com.example.player.StreamResolutionBus
 import com.example.data.extractor.FastApiHostFamily
+import com.example.data.extractor.StreamWarmupEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -35,6 +36,54 @@ import javax.crypto.spec.SecretKeySpec
 class VideoStreamExtractor(
     private val fetcher: WebPageFetcher
 ) {
+
+    /**
+     * Pre-resuelve en segundo plano los servidores mas probables de un titulo
+     * (objetivo (a) del plan): para cuando el usuario toque, ya esta en cache
+     * y la reproduccion es inmediata. Scope de vida larga: sobrevive a la
+     * pantalla, y las reglas de gasto las pone StreamWarmupPlanner.
+     */
+    private val warmupEngine by lazy {
+        StreamWarmupEngine(
+            resolver = { embedUrl, refererUrl ->
+                // Mismo resolutor recursivo que usa el presente, sin modo
+                // escritorio. Es suspend: se llama directo, sin runBlocking.
+                val out = mutableListOf<ExtractedStream>()
+                runCatching {
+                    unwrapEmbedRecursive(
+                        embedUrl = embedUrl,
+                        refererUrl = refererUrl,
+                        labelPrefix = "Prewarm",
+                        useDesktopMode = false,
+                        depth = 0,
+                        out = out,
+                        seen = HashSet(),
+                        rootPageUrl = refererUrl
+                    )
+                }
+                out
+            },
+            cacheGet = { ResolvedStreamCache.get(it) },
+            cachePut = { url, streams -> ResolvedStreamCache.put(url, streams) }
+        )
+    }
+
+    /**
+     * Contexto de precalentado. Arranca DESACTIVADO a proposito: sin el visto
+     * bueno de la app (que sabe si hay WiFi o si el usuario permite gastar datos)
+     * no se resuelve nada por adelantado. La UI lo fija con [setWarmupContext].
+     */
+    @Volatile private var warmupContext = StreamWarmupPlanner.WarmupContext(warmupEnabled = false)
+
+    /** Scope de aplicacion para el precalentado (nunca bloquea al usuario). */
+    private val warmupScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    /** La UI llama al arrancar (y cuando cambia la red) para autorizar el prewarm. */
+    fun setWarmupContext(context: StreamWarmupPlanner.WarmupContext) {
+        warmupContext = context
+    }
 
     private data class DiscoveredServer(
         val label: String,
@@ -305,11 +354,45 @@ class VideoStreamExtractor(
         val verified = verifyAndFilterPlayableStreams(ranked, pageUrl)
         // A3: la resolucion termino (exito o no): se apaga la senal.
         StreamResolutionBus.reset()
+
+        // Fase 2 / objetivo (a): pre-resuelve por adelantado los servidores que
+        // NO se resolvieron, para que cuando el usuario toque ya esten en cache y
+        // la reproduccion sea inmediata. Se lanza EN SEGUNDO PLANO: el usuario
+        // nunca espera por esto, y las reglas de gasto las pone el planificador.
+        launchWarmupFor(verified, pageUrl, budget)
         verified.asSequence()
             .filter { it.isDirectMedia }
             .take(2)
             .forEach { direct -> fetcher.prewarmConnection(direct.url, direct.refererUrl) }
         return verified
+    }
+
+    /**
+     * Lanza el precalentado de los embeds que quedaron sin resolver. No hace
+     * nada si el contexto no lo permite (por defecto esta desactivado).
+     */
+    private fun launchWarmupFor(
+        streams: List<ExtractedStream>,
+        pageUrl: String,
+        budget: ResolutionBudget
+    ) {
+        if (streams.isEmpty()) return
+        val pending = streams
+            .filter { !it.isDirectMedia }
+            .map { stream ->
+                StreamWarmupPlanner.WarmupCandidate(
+                    url = stream.url,
+                    priority = serverCandidatePriorityScore(stream.label, stream.url)
+                )
+            }
+        if (pending.isEmpty()) return
+        warmupEngine.warmupInBackground(
+            scope = warmupScope,
+            candidates = pending,
+            refererUrl = pageUrl,
+            budget = budget,
+            context = warmupContext
+        )
     }
 
     internal suspend fun verifyAndFilterPlayableStreams(
