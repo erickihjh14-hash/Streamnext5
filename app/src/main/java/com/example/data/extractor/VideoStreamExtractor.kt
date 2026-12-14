@@ -10,7 +10,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.player.ResolutionBudget
+import com.example.player.ResolutionPhase
 import com.example.player.StreamResolutionBus
+import com.example.data.extractor.FastApiHostFamily
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -494,8 +496,20 @@ class VideoStreamExtractor(
             }
         }
 
-        // 2. Cuevana WordPress FastAPI (`/wp-api/v1/single/...` -> `/wp-api/v1/player?postId=...&demo=0`)
-        if ((host.contains("cuevana") || rawHtml.contains("/wp-api/v1")) && origin.isNotBlank() && out.isEmpty()) {
+        // 2. WordPress FastAPI (`/wp-api/v1/single/...` -> `/wp-api/v1/player?postId=...&demo=0`)
+        //    Devuelve TODOS los embeds en 2 peticiones, en vez de descender por
+        //    HTML nivel por nivel. La familia incluye PoseidonHD2 (comparte el
+        //    mismo stack de tema WordPress): antes solo entraba "cuevana" y
+        //    Poseidon se quedaba en el camino lento de 10-20 s.
+        if (origin.isNotBlank() && out.isEmpty() &&
+            (FastApiHostFamily.canUseFastApi(host, rawHtml) || rawHtml.contains("/wp-api/v1"))
+        ) {
+            // A3: se dice al usuario que camino se tomo (senal en vivo).
+            StreamResolutionBus.advance(
+                phase = ResolutionPhase.RETRYING,
+                budgetRemainingMs = budget.remainingMs(),
+                note = "via rapida API - " + FastApiHostFamily.reasonFor(host, rawHtml)
+            )
             out.addAll(resolveCuevanaFastApiServers(origin, pageUrl))
         }
 
