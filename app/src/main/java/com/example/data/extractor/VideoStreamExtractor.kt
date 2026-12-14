@@ -536,12 +536,14 @@ class VideoStreamExtractor(
             )
             val resolvedPframes = if (perIframeMs < 1_500L) {
                 // Sin margen: se devuelven los iframes tal cual, sin bajarlos.
+                // OJO: flatten() para que el tipo sea List<DiscoveredServer> como
+                // la otra rama (sin él, Kotlin no puede unificar los tipos).
                 pframeIframes.take(6).mapIndexed { idx, iframe ->
                     val rawSrc = iframe.attr("src").ifBlank { iframe.attr("data-src") }
                     val src = normalizeCandidateUrl(rawSrc, pageUrl)
                     if (src.startsWith("http")) listOf(DiscoveredServer("Servidor ${idx + 1}", src, pageUrl))
                     else emptyList()
-                }
+                }.flatten()
             } else {
                 coroutineScope {
                 pframeIframes.take(6).mapIndexed { idx, iframe ->
