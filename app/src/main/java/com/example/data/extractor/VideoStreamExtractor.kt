@@ -9,6 +9,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import com.example.player.ResolutionBudget
+import com.example.player.StreamResolutionBus
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -87,10 +89,19 @@ class VideoStreamExtractor(
         doc: Document,
         rawHtml: String,
         pageUrl: String,
-        useDesktopMode: Boolean
+        useDesktopMode: Boolean,
+        budget: ResolutionBudget = ResolutionBudget.forDevice(isLowEnd = false)
     ): List<ExtractedStream> {
         val rawStreams = mutableListOf<ExtractedStream>()
         val seen = hashSetOf<String>()
+
+        // A1: techo global. Sin esto la suma de fases dejaba la búsqueda colgada
+        // 15-30 s (spinner infinito). Cada fase consume solo lo que le queda del
+        // presupuesto compartido.
+        // A3: senal en vivo. El usuario ve por que espera, en vez de un
+        // spinner mudo durante 15-30 s.
+        StreamResolutionBus.begin(budget.remainingMs())
+        if (budget.isExhausted()) return emptyList()
 
         // 1. Direct media elements, JSON-LD & inline JS media links on the detail/episode page
         collectStaticMediaFromPage(doc, rawHtml, pageUrl, rawStreams, seen)
@@ -113,7 +124,7 @@ class VideoStreamExtractor(
             }
         }
 
-        collectProviderSpecificServers(doc, rawHtml, pageUrl, useDesktopMode).forEach { srv ->
+        collectProviderSpecificServers(doc, rawHtml, pageUrl, useDesktopMode, budget).forEach { srv ->
             addServerCandidate(srv.label, srv.embedUrl, srv.refererUrl)
         }
 
@@ -124,6 +135,12 @@ class VideoStreamExtractor(
         collectEmbedCandidates(doc, rawHtml, pageUrl).forEachIndexed { idx, candidateUrl ->
             addServerCandidate("Opción ${idx + 1}", candidateUrl, pageUrl)
         }
+
+        // A3: ya sabemos cuantos servidores hay en la pagina.
+        StreamResolutionBus.progress(
+            serversDiscovered = serverCandidates.size,
+            serversResolved = rawStreams.count { it.isDirectMedia }
+        )
 
         // 4. Prioritize reliable fast hosts (VidHide, Filemoon, VOE, Lulu, Ok.ru, StreamWish, MixDrop, Streamtape)
         // BEFORE racing so unknown ad-wrapped embeds never crowd out working servers, then concurrently race up to 12.
@@ -177,17 +194,26 @@ class VideoStreamExtractor(
                     }
                 }
 
+                // A3: la fase cambia con el tiempo; se emite antes de resolver.
+                StreamResolutionBus.advance(
+                    phase = budget.phase(),
+                    budgetRemainingMs = budget.remainingMs()
+                )
                 var completedCount = 0
                 var serverDirectCount = 0
                 var firstServerDirectAtMs = 0L
                 val startedAtMs = System.currentTimeMillis()
                 while (completedCount < candidatesToProcess.size) {
                     val now = System.currentTimeMillis()
+                    // A1: la espera de la carrera nunca pasa del techo global que
+                    // quede; si el presupuesto se agotó, se corta ya.
+                    val budgetCeilingMs = budget.remainingMs(now)
                     val remainingWaitMs = when {
+                        budgetCeilingMs <= 0L -> 0L
                         serverDirectCount >= 3 -> 0L
-                        serverDirectCount >= 1 -> (550L - (now - firstServerDirectAtMs)).coerceAtLeast(0L)
-                        existingDirect > 0 -> (500L - (now - startedAtMs)).coerceAtLeast(0L)
-                        else -> (4_800L - (now - startedAtMs)).coerceAtLeast(0L)
+                        serverDirectCount >= 1 -> (550L - (now - firstServerDirectAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
+                        existingDirect > 0 -> (500L - (now - startedAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
+                        else -> (4_800L - (now - startedAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
                     }
                     if (remainingWaitMs <= 0L) break
 
@@ -268,6 +294,8 @@ class VideoStreamExtractor(
             }
         )
         val verified = verifyAndFilterPlayableStreams(ranked, pageUrl)
+        // A3: la resolucion termino (exito o no): se apaga la senal.
+        StreamResolutionBus.reset()
         verified.asSequence()
             .filter { it.isDirectMedia }
             .take(2)
@@ -407,8 +435,12 @@ class VideoStreamExtractor(
         doc: Document,
         rawHtml: String,
         pageUrl: String,
-        useDesktopMode: Boolean
+        useDesktopMode: Boolean,
+        budget: ResolutionBudget
     ): List<DiscoveredServer> {
+        // A1: si el presupuesto ya no da para una petición nueva, no se lanza
+        // ninguna y se devuelve lo que haya dado el parseo offline (gratuito).
+        if (budget.isTooLateForNewRequest()) return emptyList()
         val out = mutableListOf<DiscoveredServer>()
         val host = extractHost(pageUrl).lowercase()
         val origin = extractOrigin(pageUrl)
@@ -495,7 +527,23 @@ class VideoStreamExtractor(
                 ".reproductor iframe[src], .reproductor iframe[data-src], .embed-responsive iframe[data-src]"
         )
         if (pframeIframes.isNotEmpty()) {
-            val resolvedPframes = coroutineScope {
+            // A1: solo bajar los iframes si el presupuesto lo permite; cada uno
+            // podía costar hasta 12 s de callTimeout y aquí no había techo.
+            val perIframeMs = ResolutionBudget.shareFor(
+                remainingMs = budget.remainingMs(),
+                tasks = pframeIframes.size.coerceAtMost(6),
+                minPerTaskMs = 1_500L
+            )
+            val resolvedPframes = if (perIframeMs < 1_500L) {
+                // Sin margen: se devuelven los iframes tal cual, sin bajarlos.
+                pframeIframes.take(6).mapIndexed { idx, iframe ->
+                    val rawSrc = iframe.attr("src").ifBlank { iframe.attr("data-src") }
+                    val src = normalizeCandidateUrl(rawSrc, pageUrl)
+                    if (src.startsWith("http")) listOf(DiscoveredServer("Servidor ${idx + 1}", src, pageUrl))
+                    else emptyList()
+                }
+            } else {
+                coroutineScope {
                 pframeIframes.take(6).mapIndexed { idx, iframe ->
                     async {
                         val rawSrc = iframe.attr("src")
@@ -505,13 +553,17 @@ class VideoStreamExtractor(
                         val src = normalizeCandidateUrl(rawSrc, pageUrl)
                         if (!src.startsWith("http") || isAdOrTrackerUrl(src)) return@async emptyList()
                         val embedHtml = runCatching {
-                            fetcher.fetchWithHeaders(
-                                src,
-                                mapOf(
-                                    "Referer" to pageUrl,
-                                    "User-Agent" to if (useDesktopMode) DefaultWebPageFetcher.DESKTOP_UA else DefaultWebPageFetcher.MOBILE_UA
+                            // A1: techo por iframe = lo que el presupuesto puede
+                            // darle. Antes este fetch se comía hasta 12 s suelto.
+                            withTimeoutOrNull(perIframeMs) {
+                                fetcher.fetchWithHeaders(
+                                    src,
+                                    mapOf(
+                                        "Referer" to pageUrl,
+                                        "User-Agent" to if (useDesktopMode) DefaultWebPageFetcher.DESKTOP_UA else DefaultWebPageFetcher.MOBILE_UA
+                                    )
                                 )
-                            )
+                            }
                         }.getOrNull()
                         if (!embedHtml.isNullOrBlank()) {
                             val resolved = extractDataLinkAndPlayerVastServers(embedHtml, src, origin, "Servidor ${idx + 1}")
@@ -521,6 +573,7 @@ class VideoStreamExtractor(
                         }
                     }
                 }.awaitAll().flatten()
+                }
             }
             out.addAll(resolvedPframes)
         }

@@ -238,6 +238,7 @@ import com.example.player.VideoResolutionPreference
 import com.example.player.VSyncMemcSurfaceView
 import com.example.player.VSyncPhasePacer
 import com.example.player.VSyncMemcTelemetry
+import com.example.player.StreamResolutionBus
 import com.example.player.VSyncMemcTelemetryBus
 import com.example.data.extractor.MediaUrlSanitizer
 import com.example.data.model.ExtractedEpisode
@@ -5885,9 +5886,15 @@ fun NativePlayerScreen(
             }
         }
 
+        // A3: senal en vivo de la resolucion. Mientras se resuelve un enlace
+        // (que ya no se cuelga, gracias al presupuesto global) se le dice al
+        // usuario en que fase esta, en vez de un "Cargando video..." mudo.
+        val streamResolution by StreamResolutionBus.state.collectAsStateWithLifecycle()
+
         val activeRecoveryBannerText = when {
             aiRecoveryState is PlaybackAiUiState.Analyzing -> aiRecoveryState.stage
             liveRecoveryMessage != null -> liveRecoveryMessage
+            streamResolution.isWaiting -> streamResolution.statusLabelOrNull()
             else -> null
         }
         if (!isMinimized && activeRecoveryBannerText != null && playerError == null && !showConnectionStatusPill) {
@@ -5938,7 +5945,7 @@ fun NativePlayerScreen(
                         strokeWidth = 2.5.dp
                     )
                     Text(
-                        text = if (isRefreshingStreams) "Actualizando servidor..." else "Cargando video...",
+                        text = if (isRefreshingStreams) "Actualizando servidor..." else streamResolution.statusLabelOrNull() ?: "Cargando video...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White
                     )
