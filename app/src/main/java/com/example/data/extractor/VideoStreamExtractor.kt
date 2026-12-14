@@ -126,11 +126,18 @@ class VideoStreamExtractor(
             }
         }
 
-        collectProviderSpecificServers(doc, rawHtml, pageUrl, useDesktopMode, budget).forEach { srv ->
+        // A1.1: los dos resolvedores de red corren EN PARALELO. Antes eran
+        // secuenciales: la via rapida API (2 peticiones) terminaba antes de que
+        // el otro resolvedor empezara, y si la API era lenta todo se paraba.
+        val providerAndAjaxServers = coroutineScope {
+            val byProvider = async { collectProviderSpecificServers(doc, rawHtml, pageUrl, useDesktopMode, budget) }
+            val byAjax = async { resolveDooPlayAjaxServers(doc, pageUrl, useDesktopMode) }
+            byProvider.await() to byAjax.await()
+        }
+        providerAndAjaxServers.first.forEach { srv ->
             addServerCandidate(srv.label, srv.embedUrl, srv.refererUrl)
         }
-
-        resolveDooPlayAjaxServers(doc, pageUrl, useDesktopMode).forEachIndexed { idx, embedUrl ->
+        providerAndAjaxServers.second.forEachIndexed { idx, embedUrl ->
             addServerCandidate("Servidor ${idx + 1}", embedUrl, pageUrl)
         }
 
