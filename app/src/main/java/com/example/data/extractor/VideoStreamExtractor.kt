@@ -55,7 +55,10 @@ class VideoStreamExtractor(
                         embedUrl = embedUrl,
                         refererUrl = refererUrl,
                         labelPrefix = "Prewarm",
-                        useDesktopMode = false,
+                        // MODO ESCRITORIO igual que la reproducción normal: con móvil
+                        // el host sirve tokens/UA distintos y la URL cacheada por el
+                        // prewarm no reproducía al tocar ("no conecta").
+                        useDesktopMode = true,
                         depth = 0,
                         out = out,
                         seen = HashSet(),
@@ -278,7 +281,10 @@ class VideoStreamExtractor(
                         serverDirectCount >= 3 -> 0L
                         serverDirectCount >= 1 -> (550L - (now - firstServerDirectAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
                         existingDirect > 0 -> (500L - (now - startedAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
-                        else -> (4_800L - (now - startedAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
+                        // Sin ningún directo aún se espera más (9 s, acotado por el
+                        // presupuesto global): muchos embeds tardan >4,8 s en su
+                        // interstitial y el corte dejaba solo embeds sin resolver.
+                        else -> (9_000L - (now - startedAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
                     }
                     if (remainingWaitMs <= 0L) break
 

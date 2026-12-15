@@ -707,7 +707,9 @@ class DefaultWebPageFetcher(
             .connectTimeout(2_500, TimeUnit.MILLISECONDS)
             .readTimeout(3_800, TimeUnit.MILLISECONDS)
             .writeTimeout(2_500, TimeUnit.MILLISECONDS)
-            .callTimeout(5_200, TimeUnit.MILLISECONDS)
+            // 9 s: con 5,2 s el cliente rápido abortaba embeds cuyo interstitial
+            // tarda más (normal en estos hosts) antes de poder resolverlos.
+            .callTimeout(9_000, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }

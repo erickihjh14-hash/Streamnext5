@@ -109,6 +109,40 @@ class MediaRequestFilterTest {
         assertFalse(MediaRequestFilter.isCapturable("google-analytics.com/collect?vid=1.mp4"))
     }
 
+    @Test
+    fun `ad hosts with scheme are rejected as trackers, not captured`() {
+        // Con esquema https un manifiesto de ad pasaba el filtro como HLS real:
+        // el observador capturaba el anuncio en vez del stream.
+        val (t, r) = MediaRequestFilter.classify("https://doubleclick.net/pagead/manifest.m3u8")
+        assertEquals(MediaStreamType.NOT_MEDIA, t)
+        assertEquals(MediaRejection.AD_OR_TRACKER, r)
+        assertFalse(MediaRequestFilter.isCapturable("https://doubleclick.net/pagead/manifest.m3u8"))
+        assertEquals(
+            MediaRejection.AD_OR_TRACKER,
+            reasonOf("https://www.googlesyndication.com/pagead/ads?client=ca-pub-1")
+        )
+        assertEquals(
+            MediaRejection.AD_OR_TRACKER,
+            reasonOf("https://www.google-analytics.com/collect?vid=1")
+        )
+        assertEquals(
+            MediaRejection.AD_OR_TRACKER,
+            reasonOf("https://pubads.g.doubleclick.net/gampad/ads?iu=/1234/vast")
+        )
+    }
+
+    @Test
+    fun `legit stream hosts are not mistaken for ads`() {
+        assertEquals(
+            MediaStreamType.HLS_MANIFEST,
+            typeOf("https://cdn.streamhide.com/hls4/movie.m3u8")
+        )
+        assertEquals(
+            MediaStreamType.HLS_MANIFEST,
+            typeOf("https://v1.streamwish.com/hls/master.m3u8")
+        )
+    }
+
     // ---------- robustez (nunca lanza) ----------
 
     @Test

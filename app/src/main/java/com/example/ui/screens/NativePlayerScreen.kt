@@ -363,6 +363,15 @@ fun NativePlayerScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White
                 )
+                if (onRefreshStreams != null) {
+                    // Antes esta pantalla era un callejón sin salida: si la
+                    // extracción inicial volvía vacía no había forma de reintentar.
+                    Button(onClick = {
+                        coroutineScope.launch { runCatching { onRefreshStreams() } }
+                    }) {
+                        Text("Reintentar")
+                    }
+                }
                 Button(onClick = onClose) {
                     Text("Volver")
                 }

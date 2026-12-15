@@ -49,8 +49,11 @@ object MediaRequestFilter {
 
     /** Extensiones de manifiesto HLS conocidas (DASH va aparte). */
     val MANIFEST_EXTENSIONS = listOf(".m3u8", ".m3u")
+    // Ojo: ".ts" NO va aquí aunque sea contenedor de vídeo: una petición .ts es
+    // casi siempre un segmento HLS suelto, y el chequeo de segmento (abajo) la
+    // rechaza antes de llegar a progresivo. Dejarla aquí era código muerto.
     val PROGRESSIVE_EXTENSIONS = listOf(
-        ".mp4", ".webm", ".mkv", ".mov", ".ogv", ".avi", ".flv", ".m4v", ".ts", ".m2ts"
+        ".mp4", ".webm", ".mkv", ".mov", ".ogv", ".avi", ".flv", ".m4v", ".m2ts"
     )
 
     /** Fragmentos HLS sueltos: NO sirven para reproducir (son piezas, no el vídeo). */
@@ -58,6 +61,18 @@ object MediaRequestFilter {
 
     /** Extensiones que delatan una página, no un vídeo. */
     private val PAGE_EXTENSIONS = listOf(".html", ".htm", ".php", ".asp", ".aspx", ".jsp")
+
+    /**
+     * Fragmentos de hosts/rutas de publicidad y trackers (sobre el path sin
+     * query: un token "vast" en la query de un stream legítimo no debe contar).
+     * Sin este corte, un manifiesto .m3u8 de DoubleClick pasaba como HLS real
+     * y el observador capturaba el anuncio en vez del stream.
+     */
+    private val AD_OR_TRACKER_FRAGMENTS = listOf(
+        "doubleclick.net", "googlesyndication.com", "google-analytics.com",
+        "googletagmanager.com", "amazon-adsystem.com", "scorecardresearch.com",
+        "/pagead/", "/gampad/", "/vast"
+    )
 
     /** Recursos estáticos que nunca son vídeo. */
     private val STATIC_PREFIXES = listOf(
@@ -88,6 +103,12 @@ object MediaRequestFilter {
 
         val path = lower.substringBefore('?').substringBefore('#')
         val fileName = path.substringAfterLast('/')
+
+        // Publicidad/trackers: primero, porque un .m3u8 de ad server parece un
+        // manifiesto HLS legítimo y hay que cortarlo antes de clasificarlo.
+        if (AD_OR_TRACKER_FRAGMENTS.any { path.contains(it) }) {
+            return MediaStreamType.NOT_MEDIA to MediaRejection.AD_OR_TRACKER
+        }
 
         // Página disfrazada: la trampa más común.
         if (PAGE_EXTENSIONS.any { fileName.endsWith(it) }) {

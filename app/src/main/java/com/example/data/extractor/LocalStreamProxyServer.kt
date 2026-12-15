@@ -105,7 +105,16 @@ class LocalStreamProxyServer {
                                 runCatching { clientSocket.close() }
                             }
                         }
+                        // El bucle terminó (accept lanzó o cerraron el socket):
+                        // marcarse muerto para que ensureStarted() re-enlace en
+                        // el próximo uso. Sin esto el estado quedaba "zombie"
+                        // (running=true, puerto>0) emitiendo URLs 127.0.0.1 que
+                        // nadie aceptaba y el player esperaba hasta el watchdog.
+                        running.set(false)
+                        listeningPort = 0
                     } catch (_: Throwable) {
+                        running.set(false)
+                        listeningPort = 0
                         // Never allow background accept loop to terminate app process
                     }
                 }, "StreamNext-ProxyAccept").apply {

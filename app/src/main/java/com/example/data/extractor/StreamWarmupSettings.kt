@@ -34,9 +34,11 @@ object StreamWarmupSettings {
     /**
      * Lee la conectividad REAL del dispositivo y decide si se puede precalentar.
      *
-     * Regla: en WiFi siempre sí; en datos móviles solo si el usuario no tiene el
-     * ahorro activo. Si algo falla al leer, se queda desactivado (nunca se
-     * queman datos por error).
+     * Regla: en WiFi sí; en datos móviles NO (solo si el usuario lo fuerza a
+     * mano con [update], p. ej. un ajuste explícito). Si algo falla al leer, se
+     * queda desactivado (nunca se queman datos por error). Antes esto ponía
+     * warmupEnabled=true siempre: en móvil sin ahorro el prewarm quedaba
+     * encendido contra su propia documentación y competía con la reproducción.
      */
     fun refreshFromConnectivity(appContext: Context) {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -68,7 +70,7 @@ object StreamWarmupSettings {
             isLowEnd = context.isLowEnd,
             isWifi = isWifi,
             isDataSaver = isDataSaver,
-            warmupEnabled = true
+            warmupEnabled = isWifi
         )
     }
 

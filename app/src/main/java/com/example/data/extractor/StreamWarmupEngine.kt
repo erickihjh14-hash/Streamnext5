@@ -5,6 +5,7 @@ import com.example.player.ResolutionBudget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -56,9 +57,25 @@ class StreamWarmupEngine(
     ): Int {
         val selection = selectWarmup(candidates, budget, context, nowMs) ?: return 0
         if (selection.needsBackgroundLaunch) {
-            scope.launch { warmupInternal(candidates, refererUrl, budget, context, nowMs) }
+            // COMPUERTA GLOBAL: un solo prewarm en todo el proceso. Sin esto,
+            // cada título abierto lanzaba el suyo (scope por instancia, jamás
+            // cancelado) y se acumulaban resoluciones en segundo plano
+            // compitiendo por red/hilos justo cuando el usuario tocaba play.
+            if (!warmupGate.tryLock()) return 0
+            scope.launch {
+                try {
+                    warmupInternal(candidates, refererUrl, budget, context, nowMs)
+                } finally {
+                    warmupGate.unlock()
+                }
+            }
         }
         return selection.launchedCount
+    }
+
+    private companion object {
+        /** Semáforo de proceso: máximo UN prewarm en segundo plano a la vez. */
+        val warmupGate = Mutex()
     }
 
     private data class Selection(val launchedCount: Int, val needsBackgroundLaunch: Boolean)

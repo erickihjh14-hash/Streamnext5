@@ -217,6 +217,44 @@ class StreamWarmupEngineTest {
     }
 
     @Test
+    fun `only one background warmup runs at a time across the process`() = runBlocking {
+        // Regresión: cada título lanzaba su prewarm sin límite y se acumulaban
+        // compitiendo con la reproducción real. Ahora hay UNA compuerta global.
+        val cache = FakeCache()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = StreamWarmupEngine(
+            resolver = { url, _ -> release.await(); listOf(stream(url)) },
+            cacheGet = cache::get,
+            cachePut = cache::put
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+        val first = engine.warmupInBackground(
+            scope = scope,
+            candidates = candidates("https://a.test/e1"),
+            refererUrl = "https://origen.test",
+            budget = ResolutionBudget(0L, 20_000L),
+            context = ctx,
+            nowMs = 100L
+        )
+        assertEquals(1, first)
+
+        // El primero sigue en curso (suspendido en el resolver): el segundo no entra.
+        val second = engine.warmupInBackground(
+            scope = scope,
+            candidates = candidates("https://b.test/e2"),
+            refererUrl = "https://origen.test",
+            budget = ResolutionBudget(0L, 20_000L),
+            context = ctx,
+            nowMs = 100L
+        )
+        assertEquals(0, second)
+
+        release.complete(Unit)
+        assertTrue(cache.store.containsKey("https://a.test/e1"))
+    }
+
+    @Test
     fun `background warmup launches nothing when policy says no`() = runBlocking {
         val cache = FakeCache()
         var launched = 0
