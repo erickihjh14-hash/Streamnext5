@@ -1,15 +1,25 @@
 package com.streamnext.app.features
 
-import org.jsoup.Jsoup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jsoup.parser.Parser
+import org.jsoup.parser.StreamParser
+import java.io.BufferedReader
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
 
 /**
  * Guía electrónica de programación (EPG) desde XMLTV (función 13, base).
  *
  * Parsea el XMLTV estándar (`<programme channel=... start=... stop=...>` con
- * `<title>`/`<desc>`) usando Jsoup en modo XML — la misma librería que ya usa
- * toda la app, sin dependencias nuevas. Fechas XMLTV ("20261214200000 +0000")
- * se normalizan a epoch ms UTC. Puro y testeable sin Android.
+ * `<title>`/`<desc>`) en **flujo** con el StreamParser de Jsoup en modo XML:
+ * cada `<programme>` se procesa y se descarta sin construir el DOM completo,
+ * para que una guía de miles de canales no congele la UI ni dispare la RAM.
+ * Es el equivalente en streaming al XmlPullParser clásico, pero funciona igual
+ * en JVM (tests) y en Android sin stubs. Para fuentes en red se usa
+ * [parseAsync], que mueve la lectura del [InputStream] a `Dispatchers.IO`.
+ * Fechas XMLTV ("20261214200000 +0000") se normalizan a epoch ms UTC.
  */
 object XmltvParser {
 
@@ -25,25 +35,54 @@ object XmltvParser {
 
     fun parse(xmlText: String, maxPrograms: Int = 20_000): List<GuideProgram> {
         if (xmlText.isBlank()) return emptyList()
-        val doc = runCatching {
-            Jsoup.parse(xmlText, "", Parser.xmlParser())
-        }.getOrNull() ?: return emptyList()
+        val parser = StreamParser(Parser.xmlParser())
+        parser.parse(xmlText, "")
+        return drain(parser, maxPrograms)
+    }
+
+    /** Igual que [parse] pero leyendo en flujo desde un [InputStream]. */
+    fun parse(input: InputStream, maxPrograms: Int = 20_000): List<GuideProgram> {
+        val parser = StreamParser(Parser.xmlParser())
+        parser.parse(
+            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)),
+            ""
+        )
+        return drain(parser, maxPrograms)
+    }
+
+    /** Lectura de red/disco sin tocar el hilo principal (plan de pulido). */
+    suspend fun parseAsync(
+        input: InputStream,
+        maxPrograms: Int = 20_000
+    ): List<GuideProgram> = withContext(Dispatchers.IO) { parse(input, maxPrograms) }
+
+    private fun drain(parser: StreamParser, maxPrograms: Int): List<GuideProgram> {
         val out = ArrayList<GuideProgram>()
-        for (prog in doc.select("programme")) {
-            if (out.size >= maxPrograms) break
-            val channel = prog.attr("channel").trim()
-            if (channel.isBlank()) continue
-            val start = parseXmltvTime(prog.attr("start")) ?: continue
-            val end = parseXmltvTime(prog.attr("stop")) ?: (start + 3_600_000L)
-            val title = prog.selectFirst("title")?.text()?.trim().orEmpty()
-            if (title.isBlank()) continue
-            out += GuideProgram(
-                channelId = channel,
-                title = title,
-                description = prog.selectFirst("desc")?.text()?.trim().orEmpty(),
-                startMs = start,
-                endMs = end
-            )
+        try {
+            val iter = parser.stream().iterator()
+            while (iter.hasNext()) {
+                if (out.size >= maxPrograms) break
+                val prog = iter.next()
+                if (!prog.tagName().equals("programme", ignoreCase = true)) continue
+                val channel = prog.attr("channel").trim()
+                if (channel.isBlank()) continue
+                val start = parseXmltvTime(prog.attr("start")) ?: continue
+                val end = parseXmltvTime(prog.attr("stop")) ?: (start + 3_600_000L)
+                val title = prog.selectFirst("title")?.text()?.trim().orEmpty()
+                if (title.isBlank()) continue
+                out += GuideProgram(
+                    channelId = channel,
+                    title = title,
+                    description = prog.selectFirst("desc")?.text()?.trim().orEmpty(),
+                    startMs = start,
+                    endMs = end
+                )
+            }
+        } catch (_: Exception) {
+            // Entrada malformada a mitad de flujo: se devuelve lo ya leído.
+            return out
+        } finally {
+            runCatching { parser.close() }
         }
         return out
     }

@@ -98,12 +98,16 @@ data class SubscriptionState(
     val plan: SubscriptionPlan = SubscriptionPlan.FREE,
     val isActive: Boolean = false,
     val sinceMs: Long = 0L,
+    /** Caducidad del plan activo (epoch ms); 0 = sin caducidad registrada. */
+    val expiresAtMs: Long = 0L,
     /** Identificador del recibo (simulado en esta prueba). */
     val receiptId: String = "",
     /** true mientras el gateway es el de prueba. */
     val isTestPurchase: Boolean = true
 ) {
-    val isPaid: Boolean get() = plan.isPaid && isActive
+    val isPaid: Boolean get() = plan.isPaid && isActive && !isExpired
+    val isExpired: Boolean
+        get() = expiresAtMs > 0L && System.currentTimeMillis() > expiresAtMs
 
     companion object {
         val NONE = SubscriptionState()

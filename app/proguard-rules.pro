@@ -17,3 +17,15 @@
 # Preserve Rhino JS sandbox
 -dontwarn org.mozilla.javascript.**
 -keep class org.mozilla.javascript.** { *; }
+
+# Plan de pulido final: modelos que serializan/deserializan JSON o XML y
+# entidades de Room/Firestore. Sin estas reglas, R8 renombra sus campos y
+# la deserialización (org.json manual, Moshi/Gson vía Firestore, Room)
+# devuelve objetos con campos vacíos en release.
+-keep class com.streamnext.app.data.room.** { *; }
+-keep class com.streamnext.app.data.addons.** { *; }
+-keep class com.streamnext.app.features.GitHubUpdateChecker** { *; }
+-keep class com.streamnext.app.features.SubscriptionPlan { *; }
+-keep class com.streamnext.app.features.SubscriptionState { *; }
+-keep class com.streamnext.app.features.XmltvParser** { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod

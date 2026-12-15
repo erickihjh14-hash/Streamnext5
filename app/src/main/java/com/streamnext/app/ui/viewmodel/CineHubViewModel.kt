@@ -1,5 +1,7 @@
 package com.streamnext.app.ui.viewmodel
 
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -82,6 +84,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -215,8 +218,18 @@ class CineHubViewModel(
                 initialValue = UiState.Loading
             )
 
+    // Perfiles locales (función 4): el perfil activo decide el modo niños y
+    // el espacio de "continuar viendo". Declarado antes de los flujos de
+    // historial/marcadores para que reaccionen al cambiar de perfil.
+    private val _activeProfileId = MutableStateFlow(
+        appContext?.let { ProfileManager.get(it).activeProfileId() }
+    )
+    val activeProfileId: StateFlow<String?> = _activeProfileId.asStateFlow()
+
     val bookmarksState: StateFlow<UiState<List<ContentBookmark>>> =
-        repository.observeBookmarks(currentUserId)
+        _activeProfileId.flatMapLatest { profileId ->
+            repository.observeBookmarks(effectiveProfileUserId(profileId))
+        }
             .map<List<ContentBookmark>, UiState<List<ContentBookmark>>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -234,7 +247,9 @@ class CineHubViewModel(
             )
 
     val historyState: StateFlow<UiState<List<WatchHistoryItem>>> =
-        repository.observeHistory(currentUserId)
+        _activeProfileId.flatMapLatest { profileId ->
+            repository.observeHistory(effectiveProfileUserId(profileId))
+        }
             .map<List<WatchHistoryItem>, UiState<List<WatchHistoryItem>>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -314,13 +329,6 @@ class CineHubViewModel(
     private val _isLoadingOfficialGuide = MutableStateFlow(false)
     val isLoadingOfficialGuide: StateFlow<Boolean> = _isLoadingOfficialGuide.asStateFlow()
 
-    // Perfiles locales (función 4): el perfil activo decide el modo niños y
-    // el espacio de "continuar viendo".
-    private val _activeProfileId = MutableStateFlow(
-        appContext?.let { ProfileManager.get(it).activeProfileId() }
-    )
-    val activeProfileId: StateFlow<String?> = _activeProfileId.asStateFlow()
-
     val activeProfile: StateFlow<ProfileManager.Profile?> =
         _activeProfileId.map { id ->
             val manager = appContext?.let { ProfileManager.get(it) } ?: return@map null
@@ -361,6 +369,19 @@ class CineHubViewModel(
         val profile = manager.listProfiles().firstOrNull { it.id == id } ?: return false
         return manager.verifyPin(profile, pin)
     }
+
+    /**
+     * userId efectivo para LEER historial/marcadores: con perfil activo manda
+     * el perfil, solo para usuarios locales (guest/local_*), que es donde el
+     * DAO filtra por userId. Con cuenta en la nube se sigue leyendo Firestore
+     * por uid (las reglas exigen propietario = uid), igual que hasta ahora.
+     */
+    private fun effectiveProfileUserId(profileId: String?): String =
+        if (currentUserId == "guest_user" || currentUserId.startsWith("local_")) {
+            profileId ?: currentUserId
+        } else {
+            currentUserId
+        }
 
     /** userId real de historial: manda el perfil si el usuario creó alguno. */
     private val historyUserId: String
@@ -5705,6 +5726,7 @@ class CineHubViewModel(
                     known = NewEpisodeNotifier.knownCounts(context),
                     current = current
                 )
+                NewEpisodeNotifier.recordSeriesTitle(context, key, detail.item.title)
                 NewEpisodeNotifier.recordCounts(context, mapOf(key to detail.episodes.size))
                 updates
             }

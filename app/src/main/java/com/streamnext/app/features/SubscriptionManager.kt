@@ -39,10 +39,14 @@ class SubscriptionManager private constructor(context: Context) {
         val amount = SubscriptionPlan.upgradePrice(from, plan)
         val result = runCatching {
             val receipt = gateway.purchase(plan, amount)
+            val nowMs = System.currentTimeMillis()
             val next = SubscriptionState(
                 plan = plan,
                 isActive = receipt.ok,
-                sinceMs = System.currentTimeMillis(),
+                sinceMs = nowMs,
+                // Planes mensuales: caducidad a 30 días, persistida en local
+                // para que el VIP siga vigente sin conexión (plan final).
+                expiresAtMs = if (receipt.ok && plan.isPaid) nowMs + PLAN_DURATION_MS else 0L,
                 receiptId = receipt.receiptId,
                 isTestPurchase = receipt.isTest
             )
@@ -70,10 +74,13 @@ class SubscriptionManager private constructor(context: Context) {
         if (!plan.isPaid) return SubscriptionState.NONE
         val receipt = prefs.getString(KEY_RECEIPT, "").orEmpty()
         if (receipt.isBlank()) return SubscriptionState.NONE
+        val expiresAtMs = prefs.getLong(KEY_EXPIRES, 0L)
+        val expired = expiresAtMs > 0L && System.currentTimeMillis() > expiresAtMs
         return SubscriptionState(
             plan = plan,
-            isActive = prefs.getBoolean(KEY_ACTIVE, false),
+            isActive = prefs.getBoolean(KEY_ACTIVE, false) && !expired,
             sinceMs = prefs.getLong(KEY_SINCE, 0L),
+            expiresAtMs = expiresAtMs,
             receiptId = receipt,
             isTestPurchase = prefs.getBoolean(KEY_TEST, true)
         )
@@ -84,6 +91,7 @@ class SubscriptionManager private constructor(context: Context) {
             .putString(KEY_PLAN, state.plan.id)
             .putBoolean(KEY_ACTIVE, state.isActive)
             .putLong(KEY_SINCE, state.sinceMs)
+            .putLong(KEY_EXPIRES, state.expiresAtMs)
             .putString(KEY_RECEIPT, state.receiptId)
             .putBoolean(KEY_TEST, state.isTestPurchase)
             .apply()
@@ -102,6 +110,7 @@ class SubscriptionManager private constructor(context: Context) {
                 "plan" to state.plan.id,
                 "active" to state.isActive,
                 "sinceMs" to state.sinceMs,
+                "expiresMs" to state.expiresAtMs,
                 "receiptId" to state.receiptId,
                 "testPurchase" to state.isTestPurchase,
                 "updatedAtMs" to System.currentTimeMillis()
@@ -118,6 +127,9 @@ class SubscriptionManager private constructor(context: Context) {
         private const val KEY_PLAN = "plan_id"
         private const val KEY_ACTIVE = "active"
         private const val KEY_SINCE = "since_ms"
+        private const val KEY_EXPIRES = "expires_ms"
+        /** Duración de un periodo de plan (mensual): 30 días. */
+        private const val PLAN_DURATION_MS = 30L * 24 * 60 * 60 * 1000
         private const val KEY_RECEIPT = "receipt_id"
         private const val KEY_TEST = "test_purchase"
 

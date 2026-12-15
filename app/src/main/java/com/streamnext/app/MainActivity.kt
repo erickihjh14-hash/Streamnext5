@@ -138,6 +138,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import com.streamnext.app.features.EpisodeUpdateScheduler
 import com.streamnext.app.features.NewEpisodeNotifier
 import com.streamnext.app.features.PlaybackTelemetry
 
@@ -201,6 +202,9 @@ class MainActivity : ComponentActivity() {
             }
             // Avisos de episodios nuevos: crea el canal de notificación.
             runCatching { NewEpisodeNotifier.init(this@MainActivity) }
+            // Chequeo periódico en segundo plano (WorkManager, red conectada
+            // y batería no baja) de episodios nuevos en series universales.
+            runCatching { EpisodeUpdateScheduler.schedule(this@MainActivity) }
             // Perfiles: toca el almacén para que el primero se cale al arrancar.
             runCatching { com.streamnext.app.features.ProfileManager.get(this@MainActivity) }
             // Subtítulos automáticos: poda de .srt viejos (7 días).

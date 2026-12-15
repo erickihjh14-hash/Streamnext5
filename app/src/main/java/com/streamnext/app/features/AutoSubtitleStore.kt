@@ -97,13 +97,29 @@ object AutoSubtitleStore {
         }.getOrNull()
     }
 
-    /** Limpia ficheros antiguos (más de 7 días) para no llenar la caché. */
+    /** Tope duro de la caché de subtítulos: 50 MB (plan de pulido final). */
+    private const val MAX_CACHE_BYTES = 50L * 1024L * 1024L
+
+    /**
+     * Limpia ficheros antiguos (más de 7 días) para no llenar la caché y,
+     * si aun así se supera el tope de 50 MB, borra los más viejos primero
+     * hasta volver bajo el límite. Solo .srt/.vtt de esta carpeta.
+     */
     fun pruneOld(cacheDir: File) {
         val dir = File(cacheDir, SUBTITLES_DIR)
         val files = runCatching { dir.listFiles() }.getOrNull() ?: return
         val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
         for (file in files) {
             if (file.lastModified() < cutoff) runCatching { file.delete() }
+        }
+        val remaining = runCatching { dir.listFiles() }.getOrNull().orEmpty()
+            .filter { it.isFile && (it.extension.equals("srt", true) || it.extension.equals("vtt", true)) }
+            .sortedBy { it.lastModified() }
+        var total = remaining.sumOf { it.length() }
+        for (file in remaining) {
+            if (total <= MAX_CACHE_BYTES) break
+            val len = file.length()
+            if (runCatching { file.delete() }.getOrDefault(false)) total -= len
         }
     }
 }

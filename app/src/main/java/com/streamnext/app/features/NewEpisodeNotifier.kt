@@ -12,14 +12,18 @@ import org.json.JSONObject
 /**
  * Avisos de episodios nuevos (función 2): guarda el conteo conocido por serie
  * y notifica SOLO cuando crece (detectado en [EpisodeUpdateDetector]).
- * Se evalúa al abrir el detalle de una serie — sin WorkManager ni polling:
- * cero gasto en segundo plano, estándar simple del proyecto.
+ *
+ * Dos caminos: al abrir el detalle de una serie (inmediato, en primer plano)
+ * y el chequeo periódico en segundo plano con WorkManager
+ * ([EpisodeUpdateWorker], programado por [EpisodeUpdateScheduler]) para las
+ * series del catálogo universal, sin hilos permanentes propios.
  */
 object NewEpisodeNotifier {
 
     private const val CHANNEL_ID = "nuevos_episodios"
     private const val PREFS_NAME = "streamnext_episode_counts"
     private const val KEY_COUNTS_JSON = "counts_json"
+    private const val KEY_TITLES_JSON = "titles_json"
 
     fun init(context: Context) {
         prefs(context) // inicializa el archivo en primer plano
@@ -46,6 +50,23 @@ object NewEpisodeNotifier {
         return buildMap {
             for (key in obj.keys()) put(key, obj.optInt(key, 0))
         }
+    }
+
+    /** Títulos conocidos por clave de serie (para el worker en segundo plano). */
+    fun knownTitles(context: Context): Map<String, String> {
+        val raw = prefs(context).getString(KEY_TITLES_JSON, null) ?: return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        return buildMap {
+            for (key in obj.keys()) put(key, obj.optString(key, ""))
+        }
+    }
+
+    /** Recuerda el título de una serie siguiendo su conteo. */
+    fun recordSeriesTitle(context: Context, key: String, title: String) {
+        if (key.isBlank() || title.isBlank()) return
+        val merged = knownTitles(context).toMutableMap()
+        merged[key] = title
+        prefs(context).edit().putString(KEY_TITLES_JSON, JSONObject(merged).toString()).apply()
     }
 
     /** Guarda conteos actuales fusionados con los conocidos (nunca decrece). */
