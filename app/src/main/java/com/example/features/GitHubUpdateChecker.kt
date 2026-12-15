@@ -7,10 +7,15 @@ import java.net.URL
 /**
  * Auto-actualización desde GitHub Releases (función 12).
  *
- * La app se distribuye por GitHub: este chequeo compara la versión publicada
- * (`tag_name`, p. ej. "v1.1.3") con la instalada y, si hay una mayor, ofrece
- * bajar el APK del release. Sin dependencias nuevas: HttpURLConnection + JSON
- * del sistema, en el estándar del proyecto (nada de retrofit por un GET).
+ * OJO: el camino canónico de actualización es ahora
+ * [com.example.core.AppUpdater] + `update.json` (versionCode/apkUrl/changeLog/
+ * forceUpdate + kill-switch), cableado en la raíz de AppNavigation: cubre
+ * también el arranque sin sesión y permite forzar o bloquear la app. Este
+ * objeto se mantiene como utilidad de comparación semántica de versiones
+ * ("a.b.c"), cubierta por tests, útil para las notas de versión.
+ *
+ * Sin dependencias nuevas: HttpURLConnection + JSON del sistema, en el
+ * estándar del proyecto (nada de retrofit por un GET).
  */
 object GitHubUpdateChecker {
 

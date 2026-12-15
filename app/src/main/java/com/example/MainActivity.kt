@@ -138,7 +138,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
-import com.example.features.GitHubUpdateChecker
 import com.example.features.NewEpisodeNotifier
 import com.example.features.PlaybackTelemetry
 
@@ -509,67 +508,16 @@ private fun CineHubMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
     StatusBannerCollector(viewModel = viewModel, snackbarHostState = snackbarHostState)
 
-    // Auto-actualización desde GitHub Releases (función 12): un GET al día a
-    // la API pública. Si la versión publicada es mayor que la instalada, se
-    // avisa con el enlace directo al APK.
-    var pendingAppUpdate by remember { mutableStateOf<GitHubUpdateChecker.UpdateInfo?>(null) }
+    // Auto-actualización (plan punto 3): el chequeo vive en AppNavigation, en
+    // la raíz, vía update.json (versionCode/apkUrl/changeLog/forceUpdate) más
+    // el kill-switch global. Antes había aquí un GET diario a la API de
+    // Releases con un diálogo que solo abría el navegador: quedaba fuera del
+    // alcance del kill-switch (no cubría el arranque sin sesión) y duplicaba
+    // el aviso. El comparador semántico sigue en GitHubUpdateChecker (tests).
 
     // Permiso de notificaciones: sin él no pueden mostrarse los avisos de
     // episodios nuevos (función 2). Se pide una sola vez por sesión.
     LaunchedEffect(Unit) { requestNotificationsIfNeeded() }
-    LaunchedEffect(Unit) {
-        val checkPrefs = context.getSharedPreferences("github_update_check", Context.MODE_PRIVATE)
-        val lastCheck = checkPrefs.getLong("last_check_ms", 0L)
-        val now = System.currentTimeMillis()
-        if (now - lastCheck < 24L * 60 * 60 * 1000L) return@LaunchedEffect
-        checkPrefs.edit().putLong("last_check_ms", now).apply()
-        val info = withContext(Dispatchers.IO) {
-            runCatching { GitHubUpdateChecker.fetchLatest() }.getOrNull()
-        } ?: return@LaunchedEffect
-        val installed = runCatching { com.example.BuildConfig.VERSION_NAME }.getOrDefault("")
-        if (installed.isNotBlank() && GitHubUpdateChecker.isNewerVersion(info.latestVersion, installed)) {
-            pendingAppUpdate = info
-        }
-    }
-
-    pendingAppUpdate?.let { updateInfo ->
-        AlertDialog(
-            onDismissRequest = { pendingAppUpdate = null },
-            title = { Text("Nueva versión ${updateInfo.latestVersion}") },
-            text = {
-                Text(
-                    "Tienes instalada la ${com.example.BuildConfig.VERSION_NAME}.\n\n" +
-                        "${updateInfo.releaseName}\n\n" +
-                        if (updateInfo.apkDownloadUrl != null) {
-                            "Puedes bajar el APK directamente desde GitHub."
-                        } else {
-                            "Ábrelo en GitHub para bajar el APK."
-                        }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val target = updateInfo.apkDownloadUrl ?: updateInfo.releasePageUrl
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(target)
-                                )
-                            )
-                        }
-                        pendingAppUpdate = null
-                    }
-                ) {
-                    Text(if (updateInfo.apkDownloadUrl != null) "Descargar APK" else "Ver en GitHub")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingAppUpdate = null }) { Text("Más tarde") }
-            }
-        )
-    }
 
     // Enlace compartido (streamnext://watch?url=…&t=…): abre el detalle y
     // al reproducir arranca en el segundo indicado.

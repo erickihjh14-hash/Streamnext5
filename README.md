@@ -1,30 +1,142 @@
-# StreamNext (Andromeda)
+<div align="center">
 
-App Android de streaming (Kotlin + Jetpack Compose + Media3/ExoPlayer + Firebase/Room)
-con catálogo por fuentes, reproductor con interpolación de movimiento MEMC
-bloqueada a VSync, mejora de imagen (HDR/DLSS/deblock/bloom), descargas offline
-y biblioteca local. Versión **1.1.0**.
+<img src="docs/logo.png" width="120" height="120" alt="StreamNext">
 
-## Compilar
-Requiere JDK 21 y Android SDK (API 36).
+# StreamNext
+
+**Tu cine, series y add-ons en un solo reproductor — para Android y Android TV.**
+
+[![Última versión](https://img.shields.io/github/v/release/erickihjh14-hash/Streamnext5?style=flat&label=versi%C3%B3n)](https://github.com/erickihjh14-hash/Streamnext5/releases/latest)
+[![Descargas](https://img.shields.io/github/downloads/erickihjh14-hash/Streamnext5/total?style=flat&label=descargas)](https://github.com/erickihjh14-hash/Streamnext5/releases)
+[![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3ddc84?style=flat&logo=android&logoColor=white)](https://github.com/erickihjh14-hash/Streamnext5/releases/latest)
+[![Licencia](https://img.shields.io/badge/licencia-Apache--2.0-blue?style=flat)](LICENSE)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?style=flat&logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285f4?style=flat&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+
+[**⬇ Descargar última versión (APK)**](https://github.com/erickihjh14-hash/Streamnext5/releases/latest)
+
+</div>
+
+Reproductor multimedia avanzado y gestor de add-ons externos para **Android** y
+**Android TV / Fire TV Stick**. Búsqueda unificada por fuentes, reproductor
+fluido con interpolación de movimiento (MEMC) y mejora de imagen, descargas
+offline, biblioteca sincronizada en la nube y auto-reparación de fuentes.
+
+La app **no aloja ni distribuye contenido**: solo organiza y reproduce lo que
+tú configuras desde tus propias fuentes y add-ons.
+
+---
+
+## 📸 Capturas
+
+| Pantalla principal | Reproductor | Android TV | Add-ons y salud de fuentes |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/1.png" width="180" alt="Inicio"> | <img src="screenshots/2.png" width="180" alt="Reproductor"> | <img src="screenshots/3.png" width="180" alt="Android TV"> | <img src="screenshots/4.png" width="180" alt="Add-ons"> |
+
+---
+
+## ✨ Qué hace
+
+- 🎬 **Catálogo unificado** — busca en varias fuentes a la vez, ordena por
+  calidad de imagen, idioma y servidor, y sigue series con detectar de
+  episodios nuevos y saltos de intro.
+- ⚡ **Reproductor fluido** — Media3/ExoPlayer con interpolación de movimiento
+  (MEMC) enganchada a VSync, HDR/DLSS-like, deblock, bloom y shaders que se
+  ajustan solos a la memoria RAM del dispositivo (en gama baja arrancan
+  desactivados para no colgarse).
+- 📥 **Descargas offline** — guarda películas y capítulos con calidad elegible
+  por red (solo Wi-Fi si quieres) y reprodúcelas sin conexión.
+- 📺 **Android TV nativo** — banner Leanback, navegación con mando D-pad,
+  mismo catálogo y mismo reproductor.
+- 🧩 **Add-ons externos** — añade manifiestos compatibles con el ecosistema
+  (tipo Stremio) a partir de un enlace; el gestor valida y autocorrige
+  incidencias.
+- 🛠 **Auto-reparación** — si una fuente cambia su estructura, la salud de
+  fuentes lo detecta, oculta la rota y ajusta la receta sin que toques nada;
+  las recetas también pueden llegar por JSON remoto.
+- ☁️ **Sincronización** — historial, favoritos y preferencias en tu cuenta
+  (Google) con Firebase; la biblioteca local se migra sola la primera vez.
+- 🔄 **Actualización sola** — avisa al abrir, descarga en segundo plano e
+  instala; si hace falta una reparación masiva, la actualización puede ser
+  obligatoria (`forceUpdate`) y la app puede mostrar un aviso global de
+  mantenimiento sin publicar APK nueva.
+- 🛡 **Cierre inesperado, cierre controlado** — si algo peta, la app guarda el
+  diagnóstico anónimo, se reinicia sola y te ofrece un botón para reportarlo
+  (además llega a Crashlytics).
+
+---
+
+## 📲 Instalar
+
+1. Abre la página de
+   [Releases](https://github.com/erickihjh14-hash/Streamnext5/releases/latest).
+2. Descarga **`StreamNext.apk`** (y si quieres, compara su hash con
+   `StreamNext.apk.sha256`):
+   ```bash
+   sha256sum StreamNext.apk
+   ```
+3. Ábrelo; Android pedirá autorizar **«instalar apps desconocidas»** para tu
+   navegador o gestor de archivos: acéptalo y termina la instalación.
+4. En **Android TV / Fire TV Stick** puedes subir el APK con
+   [Send Files to TV](https://play.google.com/store/apps/details?id=com.yabluno.sendfilestotv)
+   o `adb install StreamNext.apk`.
+
+> La app se actualiza sola desde la misma página; no hace falta repetir esto.
+
+---
+
+## 🔧 Compilar
+
 ```bash
-./gradlew assembleDebug        # APK debug
-./gradlew testDebugUnitTest    # tests unitarios
+# Requisitos: JDK 21 y Android SDK (API 36 + build-tools 36)
+git clone https://github.com/erickihjh14-hash/Streamnext5.git
+cd Streamnext5
+./gradlew assembleDebug        # APK de pruebas
+./gradlew testDebugUnitTest    # suite de tests
 ```
-El proyecto trae firma de release por variables de entorno
-(`KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD`) y `google-services.json`.
 
-## Interpolación de frames / fluidez
-El motor MEMC vive en `player/VSyncMemcEngine.kt` + `player/VSyncPhasePacer.kt`
-(pacer PLL/Bresenham sobre Choreographer, hilo dedicado para el flujo óptico).
-Diagnóstico de la sensación de «60 Hz raros», correcciones de la v1.1.0 y qué
-modo elegir según fuente/panel: **[docs/FLUJO_Y_FLUIDEZ.md](docs/FLUJO_Y_FLUIDEZ.md)**.
+**Release firmado** (la llave **nunca** va en el repositorio):
 
-> Nota: ningún modo puede superar el refresco real al que el sistema tenga el
-> panel (p. ej. 60 Hz en ahorro de batería). Compruébalo en la telemetría del
-> reproductor: objetivo ≈ medido ≈ refresco.
+```bash
+export KEYSTORE_PATH=/ruta/a/my-upload-key.jks
+export STORE_PASSWORD=...
+export KEY_PASSWORD=...
+./gradlew assembleRelease
+```
 
-## Seguridad
-- Revoca cualquier token de GitHub que se haya compartido fuera de un gestor
-  de secretos; no lo commitees nunca. Para CI usa secretos del repo.
-- `firebase-appcheck-debug` solo va en builds debug.
+La publicación está automatizada: al empujar una etiqueta `v*`,
+[`.github/workflows/release.yml`](.github/workflows/release.yml) compila el APK
+firmado con los secretos del repo y lo sube a Releases con su SHA-256. Los
+secretos y el respaldo de la llave se explican en
+[`docs/CI-SECRETS.md`](docs/CI-SECRETS.md).
+
+---
+
+## 🗂 Estructura
+
+| Carpeta | Qué hay |
+|---|---|
+| `app/src/main/java/…/core/` | infraestructura: rendimiento, red, App Check, CrashGuard, auto-actualización |
+| `app/src/main/java/…/player/` | motor MEMC/VSync y mejora de imagen |
+| `app/src/main/java/…/data/extractor/` | resolvedores, recetas de fuentes y salud de fuentes |
+| `app/src/main/java/…/data/downloads/` | descargas offline |
+| `app/src/main/java/…/ui/` | pantallas Compose (móvil y TV) |
+| `update.json` | control remoto: versión, APK, changeLog, forceUpdate, kill-switch |
+
+---
+
+## 📄 Documentación y soporte
+
+- [Política de privacidad](PRIVACY.md) · [Términos de uso](TERMS.md)
+- [Fluidez e interpolación de frames](docs/FLUJO_Y_FLUIDEZ.md)
+- [Página de descarga](docs/index.html) (GitHub Pages)
+- ¿Un fallo o una fuente caída? Abre un **Issue** con las plantillas
+  ([fallo](.github/ISSUE_TEMPLATE/bug_report.yml),
+  [fuente caída](.github/ISSUE_TEMPLATE/source_down.yml),
+  [sugerencia](.github/ISSUE_TEMPLATE/feature_request.yml)).
+
+## ⚖️ Licencia
+
+[Apache 2.0](LICENSE). StreamNext es software libre: el código no incluye
+contenido protegido; cada usuario es responsable de las fuentes y add-ons que
+configura.

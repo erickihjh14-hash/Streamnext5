@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamNext — Reproductor para Android y Android TV</title>
+<meta name="description" content="StreamNext: catálogo unificado, reproductor fluido con MEMC y descargas offline para Android y Android TV / Fire TV Stick. Descarga el APK desde GitHub Releases.">
+<meta property="og:title" content="StreamNext — Reproductor para Android y Android TV">
+<meta property="og:description" content="Catálogo unificado, reproductor fluido con interpolación de movimiento y descargas offline. APK directo desde GitHub.">
+<meta property="og:image" content="logo.png">
+<link rel="icon" href="logo.png">
+<style>
+  :root{
+    --bg:#0a0c10; --bg2:#11151d; --card:#141a24; --line:#1f2836;
+    --cyan:#22d3ee; --gold:#f5c542; --text:#e8edf5; --muted:#9aa7b8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 70% -10%, #16202e 0%, var(--bg) 55%), var(--bg);
+    color:var(--text);
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.6;
+  }
+  .wrap{max-width:960px;margin:0 auto;padding:0 22px}
+  header{display:flex;align-items:center;gap:14px;padding:26px 0;border-bottom:1px solid var(--line)}
+  header img{width:48px;height:48px;border-radius:12px}
+  header b{font-size:1.25rem;letter-spacing:.3px}
+  header span{color:var(--muted);font-size:.85rem;display:block}
+  .hero{text-align:center;padding:66px 0 52px}
+  .hero h1{font-size:clamp(2rem,5vw,3.1rem);line-height:1.15;letter-spacing:-.5px}
+  .hero h1 em{font-style:normal;background:linear-gradient(90deg,var(--cyan),var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p{max-width:640px;margin:18px auto 0;color:var(--muted);font-size:1.08rem}
+  .cta{display:inline-flex;align-items:center;gap:10px;margin-top:30px;padding:16px 30px;border-radius:14px;
+    background:linear-gradient(90deg,var(--cyan),#0ea5b7);color:#04222a;font-weight:700;text-decoration:none;font-size:1.05rem;
+    box-shadow:0 12px 40px rgba(34,211,238,.28)}
+  .cta:hover{filter:brightness(1.08)}
+  .meta{margin-top:16px;color:var(--muted);font-size:.9rem}
+  .meta code{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--cyan)}
+  .shots{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:46px 0}
+  .shots img{width:100%;border-radius:12px;border:1px solid var(--line);display:block}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin:30px 0 10px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+  .card h3{font-size:1rem;margin-bottom:6px}
+  .card h3 span{color:var(--gold)}
+  .card p{color:var(--muted);font-size:.92rem}
+  .faq{margin:44px 0 20px}
+  .faq h2{font-size:1.5rem;margin-bottom:18px}
+  details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:10px}
+  summary{cursor:pointer;font-weight:600}
+  details p{color:var(--muted);margin-top:10px;font-size:.93rem}
+  details code{background:#0b1220;border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--cyan);font-size:.85em}
+  footer{border-top:1px solid var(--line);margin-top:56px;padding:26px 0 40px;color:var(--muted);font-size:.88rem}
+  footer a{color:var(--cyan);text-decoration:none}
+  .row{display:flex;gap:18px;flex-wrap:wrap}
+  @media(max-width:720px){.shots{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <img src="logo.png" alt="StreamNext">
+    <div><b>StreamNext</b><span>Android · Android TV · Fire TV Stick</span></div>
+  </header>
+
+  <section class="hero">
+    <h1>Tu contenido, en un reproductor <em>rápido y sincronizado</em></h1>
+    <p>Catálogo unificado desde tus fuentes y add-ons, reproductor con
+       interpolación de movimiento y mejora de imagen, descargas offline y
+       actualización automática. Para el móvil y para la tele.</p>
+    <a class="cta" id="download" href="https://github.com/erickihjh14-hash/Streamnext5/releases/latest">
+      ⬇ Descargar APK oficial
+    </a>
+    <div class="meta" id="meta">Última versión: <code id="ver">…</code> · Tamaño: <code id="size">…</code> · Descargas: <code id="dls">…</code></div>
+  </section>
+
+  <div class="shots">
+    <img src="../screenshots/1.png" alt="Pantalla principal">
+    <img src="../screenshots/2.png" alt="Reproductor">
+    <img src="../screenshots/3.png" alt="Android TV">
+    <img src="../screenshots/4.png" alt="Add-ons">
+  </div>
+
+  <div class="grid">
+    <div class="card"><h3><span>🎬</span> Catálogo unificado</h3><p>Busca en varias fuentes a la vez, filtra por calidad, idioma y servidor, y sigue series con avisos de episodios nuevos.</p></div>
+    <div class="card"><h3><span>⚡</span> Reproductor fluido</h3><p>MEMC enganchado a VSync, HDR, deblock y bloom. En móviles de gama baja los efectos arrancan desactivados: nada de cierres.</p></div>
+    <div class="card"><h3><span>📥</span> Offline</h3><p>Descarga películas y capítulos con calidad elegible por red y reprodúcelos sin conexión.</p></div>
+    <div class="card"><h3><span>📺</span> Android TV</h3><p>Navegación con mando D-pad, banner Leanback y el mismo catálogo y reproductor.</p></div>
+    <div class="card"><h3><span>🧩</span> Add-ons</h3><p>Añade manifiestos compatibles con un enlace; el gestor valida y autocorrige incidencias.</p></div>
+    <div class="card"><h3><span>🔄</span> Siempre al día</h3><p>La app avisa, descarga e instala sola. Actualización obligatoria cuando hace falta reparar algo urgente.</p></div>
+  </div>
+
+  <section class="faq">
+    <h2>Preguntas frecuentes</h2>
+    <details><summary>¿Cómo instalo el APK en el teléfono?</summary>
+      <p>Descarga <code>StreamNext.apk</code> desde Releases, ábrelo y autoriza
+      «instalar apps desconocidas» para tu navegador o gestor de archivos.
+      Verifica el hash con <code>sha256sum StreamNext.apk</code> contra el
+      archivo <code>.sha256</code> del release.</p></details>
+    <details><summary>¿Y en Fire TV Stick o Android TV?</summary>
+      <p>Sube el APK con la app <em>Send Files to TV</em> (mismo Wi-Fi) o con
+      <code>adb connect ip-del-firetv && adb install StreamNext.apk</code>.
+      La app aparece en el lanzador de TV.</p></details>
+    <details><summary>¿StreamNext incluye contenido?</summary>
+      <p>No. Es un reproductor: el contenido llega desde las fuentes y add-ons
+      que tú configuras. No alojamos ni distribuimos material protegido.</p></details>
+    <details><summary>¿Qué datos recoge?</summary>
+      <p>Solo los necesarios para sincronizar (cuenta, historial, favoritos) y
+      los informes anónimos de fallos. Detalle completo en la
+      <a href="../PRIVACY.md">Política de Privacidad</a>.</p></details>
+    <details><summary>¿Cómo reporto un fallo o una fuente caída?</summary>
+      <p>Abre un <em>Issue</em> en el repositorio con la plantilla
+      «Fallo de la app» o «Fuente o web caída». Desde la app, el botón de
+      soporte del panel de salud abre el formulario directamente.</p></details>
+  </section>
+
+  <footer>
+    <div class="row">
+      <a href="https://github.com/erickihjh14-hash/Streamnext5">Repositorio</a>
+      <a href="https://github.com/erickihjh14-hash/Streamnext5/releases">Descargas</a>
+      <a href="../PRIVACY.md">Privacidad</a>
+      <a href="../TERMS.md">Términos</a>
+      <a href="https://github.com/erickihjh14-hash/Streamnext5/issues">Soporte</a>
+    </div>
+    <p style="margin-top:12px">StreamNext se distribuye bajo licencia Apache 2.0. La app no aloja contenido de terceros.</p>
+  </footer>
+
+</div>
+
+<script>
+// Versión y descargas reales, en vivo, desde la API pública de GitHub.
+(function(){
+  var repo = "erickihjh14-hash/Streamnext5";
+  fetch("https://api.github.com/repos/" + repo + "/releases/latest", {headers:{Accept:"application/vnd.github+json"}})
+    .then(function(r){return r.ok ? r.json() : Promise.reject(r.status)})
+    .then(function(rel){
+      document.getElementById("ver").textContent = rel.tag_name || "—";
+      var apk = (rel.assets||[]).filter(function(a){return /\.apk$/i.test(a.name)})[0];
+      if(apk) document.getElementById("size").textContent = (apk.size/1048576).toFixed(1) + " MB";
+      document.getElementById("dls").textContent = (rel.assets||[]).reduce(function(t,a){return t+(a.download_count||0)},0).toLocaleString("es");
+      if(apk) document.getElementById("download").href = apk.browser_download_url;
+    })
+    .catch(function(){
+      document.getElementById("ver").textContent = "GitHub Releases";
+      document.getElementById("size").textContent = "—";
+      document.getElementById("dls").textContent = "—";
+    });
+})();
+</script>
+</body>
+</html>
