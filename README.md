@@ -15,9 +15,42 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?style=flat&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285f4?style=flat&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 
-[**⬇ Descargar última versión (APK)**](https://github.com/erickihjh14-hash/Streamnext5/releases/latest)
+<br>
+
+<a href="https://github.com/erickihjh14-hash/Streamnext5/releases/latest">
+  <img src="https://img.shields.io/badge/DESCARGAR_APK_GRATIS-StreamNext-16a34a?style=for-the-badge&logo=android&logoColor=white" alt="Descargar APK gratis de StreamNext" height="44">
+</a>
+<br>
+<sub>✅ Gratis · ✅ Sin registro · ✅ 33 MB aprox. · ✅ Verificado con SHA-256 · 📱 Android 7+ y 📺 Fire TV Stick</sub>
 
 </div>
+
+<details>
+<summary>⚡ <b>Instalar en 30 segundos</b> (toca para desplegar)</summary>
+
+1. Toca el botón verde **DESCARGAR APK GRATIS** de arriba.
+2. Abre el archivo descargado y acepta **«instalar apps desconocidas»**.
+3. ¡Listo! Añade tus fuentes/add-ons y a ver. 🎬
+
+**En Fire TV Stick / Android TV:** envía el APK con *Send Files to TV* (mismo Wi-Fi)
+o ejecuta `adb connect <ip-del-firetv> && adb install StreamNext.apk`.
+
+**Verificar la descarga (opcional, recomendado):**
+```bash
+sha256sum StreamNext.apk   # debe coincidir con StreamNext.apk.sha256 del Release
+```
+
+</details>
+
+<details>
+<summary>❓ <b>Preguntas rápidas</b></summary>
+
+- **¿Necesito cuenta?** No. La app funciona en local; la cuenta de Google solo sincroniza tu biblioteca entre dispositivos.
+- **¿Incluye películas/series?** No — es un reproductor: el contenido llega de las fuentes y add-ons **que tú configuras**. No alojamos material protegido.
+- **¿Se actualiza sola?** Sí: avisa, descarga e instala. Y si una fuente cambia su web, las recetas se reparan solas sin nuevo APK.
+- **¿Qué datos recoge?** Solo los necesarios para sincronizar y reportes de fallos anónimos. Detalle en [PRIVACY.md](PRIVACY.md).
+
+</details>
 
 Reproductor multimedia avanzado y gestor de add-ons externos para **Android** y
 **Android TV / Fire TV Stick**. Búsqueda unificada por fuentes, reproductor
