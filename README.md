@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="docs/logo.png" width="120" height="120" alt="StreamNext">
+<img src="docs/social-preview.png" width="100%" alt="StreamNext — Tu cine, series y add-ons en un solo reproductor">
 
 # StreamNext
 
-**Tu cine, series y add-ons en un solo reproductor — para Android y Android TV.**
+**Tu cine, series y add-ons en un solo reproductor — para Android y Android TV.** 📺
+
+### ⚡ Rápido · 🔄 Se actualiza solo · 📥 Offline · 🆓 Sin cuenta obligatoria · 🔒 Con hash SHA-256
 
 [![Última versión](https://img.shields.io/github/v/release/erickihjh14-hash/Streamnext5?style=flat&label=versi%C3%B3n)](https://github.com/erickihjh14-hash/Streamnext5/releases/latest)
 [![Descargas](https://img.shields.io/github/downloads/erickihjh14-hash/Streamnext5/total?style=flat&label=descargas)](https://github.com/erickihjh14-hash/Streamnext5/releases)
@@ -27,11 +29,13 @@ tú configuras desde tus propias fuentes y add-ons.
 
 ---
 
-## 📸 Capturas
+## 📸 Así se ve
 
-| Pantalla principal | Reproductor | Android TV | Add-ons y salud de fuentes |
-| :---: | :---: | :---: | :---: |
-| <img src="screenshots/1.png" width="180" alt="Inicio"> | <img src="screenshots/2.png" width="180" alt="Reproductor"> | <img src="screenshots/3.png" width="180" alt="Android TV"> | <img src="screenshots/4.png" width="180" alt="Add-ons"> |
+<img src="docs/social-preview.png" width="100%" alt="StreamNext en Android y Android TV">
+
+> 📱 **Instálala en 30 segundos:** descarga el APK de arriba, ábrelo y acepta
+> «instalar apps desconocidas». Sin registro, sin tiendas, sin esperas.
+> En Fire TV: súbelo con *Send Files to TV* o `adb install StreamNext.apk`.
 
 ---
 

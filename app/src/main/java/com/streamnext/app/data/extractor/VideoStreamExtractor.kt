@@ -1713,6 +1713,23 @@ class VideoStreamExtractor(
             }
         }
 
+        // Receta remota aplicada para este host (recipes.json del repo):
+        // selectores EXTRA que se suman a los genéricos para cuando el sitio
+        // cambió su HTML y lo ya conocido no encuentra el reproductor. Un
+        // selector inválido en el JSON se ignora sin romper la extracción.
+        RemoteRecipeStore.recipeForHost(pageUrl)?.let { recipe ->
+            val extraSelectors = recipe.selectors.iframeSelectors +
+                recipe.selectors.serverButtons +
+                recipe.selectors.directLinks
+            extraSelectors.forEach { selector ->
+                runCatching { doc.select(selector) }.getOrNull()?.forEach { el ->
+                    if (isExcludedDomContext(el)) return@forEach
+                    listOf("src", "data-src", "data-url", "data-embed", "data-iframe", "data-option", "href")
+                        .forEach { attr -> registerCandidate(el.attr(attr)) }
+                }
+            }
+        }
+
         // Custom-site onclick player triggers: onclick="loadPlayer('https://...')" / changeServer('base64') / etc.
         val onclickUrlRegex = Regex("""(?i)['"]((https?:)?//[^'"\s<>]+|/[a-z0-9._/-]*(?:player|embed|watch|play|stream|video|repro|servidor|iframe|ver)[^'"\s<>]*|aHR0c[A-Za-z0-9+/=_-]{10,})['"]""")
         doc.select("[onclick]").forEach { el ->

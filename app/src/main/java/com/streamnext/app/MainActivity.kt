@@ -207,6 +207,12 @@ class MainActivity : ComponentActivity() {
             runCatching { EpisodeUpdateScheduler.schedule(this@MainActivity) }
             // Perfiles: toca el almacén para que el primero se cale al arrancar.
             runCatching { com.streamnext.app.features.ProfileManager.get(this@MainActivity) }
+            // Recetas remotas de extracción (recipes.json del repo): se
+            // cargan las ya aplicadas y se bajan las nuevas sin nuevo APK.
+            runCatching {
+                com.streamnext.app.data.extractor.RemoteRecipeStore.init(this@MainActivity)
+                com.streamnext.app.data.extractor.RemoteRecipeSync.syncNow(this@MainActivity)
+            }
             // Subtítulos automáticos: poda de .srt viejos (7 días).
             runCatching {
                 com.streamnext.app.features.AutoSubtitleStore.pruneOld(this@MainActivity.cacheDir)
@@ -506,6 +512,7 @@ private fun CineHubMainShell(
     var showBookmarkSheet by remember { mutableStateOf(false) }
     var showSubscriptionSheet by remember { mutableStateOf(false) }
     var showProfilesSheet by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
     var editingBookmark by remember { mutableStateOf<ContentBookmark?>(null) }
     var bookmarkDraft by remember { mutableStateOf<BookmarkDraft?>(null) }
 
@@ -758,7 +765,8 @@ private fun CineHubMainShell(
                                             currentDestination = AppDestination.SOURCES
                                         },
                                         onOpenSubscription = { showSubscriptionSheet = true },
-                                        onOpenProfiles = { showProfilesSheet = true }
+                                        onOpenProfiles = { showProfilesSheet = true },
+                                        onOpenAbout = { showAboutDialog = true }
                                     )
 
                                     AppDestination.SEARCH -> SearchTabScope(
@@ -1092,6 +1100,13 @@ private fun CineHubMainShell(
             )
         }
 
+        // Soporte y privacidad dentro de la app (hoja de lanzamiento).
+        if (showAboutDialog) {
+            com.streamnext.app.ui.components.AboutSupportDialog(
+                onDismiss = { showAboutDialog = false }
+            )
+        }
+
         // Perfiles (continuar viendo por perfil + modo niños).
         if (showProfilesSheet) {
             ProfilesSheet(
@@ -1248,7 +1263,8 @@ private fun HomeTabScope(
     onUploadToPersonalServer: () -> Unit,
     onOpenPersonalServerTab: () -> Unit,
     onOpenSubscription: () -> Unit = {},
-    onOpenProfiles: () -> Unit = {}
+    onOpenProfiles: () -> Unit = {},
+    onOpenAbout: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val catalogState by viewModel.catalogState.collectAsStateWithLifecycle()
@@ -1367,6 +1383,7 @@ private fun HomeTabScope(
             onOpenPersonalServerTab = onOpenPersonalServerTab,
             onOpenSubscription = onOpenSubscription,
             onOpenProfiles = onOpenProfiles,
+            onOpenAbout = onOpenAbout,
             modifier = Modifier.weight(1f)
         )
     }
