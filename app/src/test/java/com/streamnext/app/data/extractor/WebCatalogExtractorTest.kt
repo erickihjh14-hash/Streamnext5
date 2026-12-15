@@ -1023,10 +1023,13 @@ class WebCatalogExtractorTest {
             listOf(embed, tsSegment, mp4, variantHls, dash, masterHls)
         )
         assertEquals(5, ranked.size)
+        // Master HLS siempre primero. Tras e2cb9d5 (quality-first), un MP4
+        // 720p conocido (173) supera por poco a la variante HLS 480p (172)
+        // y al DASH sin resolución anunciada (168); el embed va último.
         assertEquals("https://cdn.test/hls/master.m3u8", ranked[0].url)
-        assertEquals("https://cdn.test/hls/chunklist_480.m3u8", ranked[1].url)
-        assertEquals("https://cdn.test/manifest.mpd", ranked[2].url)
-        assertEquals("https://cdn.test/video_720p.mp4", ranked[3].url)
+        assertEquals("https://cdn.test/video_720p.mp4", ranked[1].url)
+        assertEquals("https://cdn.test/hls/chunklist_480.m3u8", ranked[2].url)
+        assertEquals("https://cdn.test/manifest.mpd", ranked[3].url)
         assertEquals("https://host.test/embed/1", ranked[4].url)
     }
 
