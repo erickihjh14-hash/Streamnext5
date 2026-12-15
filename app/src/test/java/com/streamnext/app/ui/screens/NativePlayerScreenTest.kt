@@ -1342,10 +1342,14 @@ class NativePlayerScreenTest {
             )
         )
         assertTrue(migrated.autoQualityCalibration)
-        assertEquals(com.streamnext.app.player.UpscaleTechMode.FSR_EDGE, migrated.upscaleTech)
+        // V7 ("Imagen Perfecta") neutraliza los post-efectos por defecto sobre
+        // la migración V4: upscale queda en el fallback CAS_CLASSIC (ya no
+        // FSR_EDGE) y DLSS en OFF; deblock/deband sí vienen del fallback
+        // (SOFT/STANDARD) en hardware no legacy como este perfil flagship.
+        assertEquals(com.streamnext.app.player.UpscaleTechMode.CAS_CLASSIC, migrated.upscaleTech)
         assertEquals(com.streamnext.app.player.DeblockMode.SOFT, migrated.deblockMode)
         assertEquals(com.streamnext.app.player.DebandMode.STANDARD, migrated.debandMode)
-        assertTrue(migrated.dlssMode != com.streamnext.app.player.DlssMode.OFF)
+        assertEquals(com.streamnext.app.player.DlssMode.OFF, migrated.dlssMode)
 
         val session = ActivePlaybackSession(
             title = "Kimetsu no Yaiba",
