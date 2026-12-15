@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Guía de instalación (APK)
+    url: https://github.com/erickihjh14-hash/Streamnext5#instalar
+    about: Cómo instalar el APK en Android y Android TV / Fire TV Stick.
+  - name: Descargas y versiones
+    url: https://github.com/erickihjh14-hash/Streamnext5/releases
+    about: Todas las versiones publicadas con su hash SHA-256.

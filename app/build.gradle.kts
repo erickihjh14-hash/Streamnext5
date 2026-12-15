@@ -7,6 +7,7 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+  alias(libs.plugins.firebase.crashlytics)
 }
 
 android {
@@ -17,8 +18,8 @@ android {
     applicationId = "com.aistudio.cinehub.vqmrxp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.1.3"
+    versionCode = 6
+    versionName = "1.1.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -154,6 +155,9 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
+  // Crashlytics: reportes automáticos de fallos en producción (plan punto 4).
+  // El plugin sube el mapping de R8 a cada release para que las trazas se lean.
+  implementation(libs.firebase.crashlytics.sdk)
   // El provider DEBUG de AppCheck solo en builds debug: traerlo en release
   // dejaba la puerta abierta a tokens debug en producción y sumaba peso.
   debugImplementation(libs.firebase.appcheck.debug)

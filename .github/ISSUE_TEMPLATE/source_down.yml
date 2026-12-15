@@ -1,0 +1,43 @@
+name: Fuente o web caída
+description: Una fuente/addon deja de resolver, o una web cambió y ya no reproduce.
+labels: [fuente]
+body:
+  - type: input
+    id: fuente
+    attributes:
+      label: Fuente, addon o web afectada
+      placeholder: "cuevana3.eu / addon: https://…"
+    validations:
+      required: true
+  - type: dropdown
+    id: sintoma
+    attributes:
+      label: Síntoma
+      options:
+        - No aparece contenido (búsqueda vacía)
+        - Sale al elegir servidor / no resuelve ninguno
+        - Reproduce unos segundos y se corta
+        - Error de certificado o SSL
+        - Pide resolver captcha
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos
+      description: Qué título/servidor/capítulo, para probar rápido la receta desde aquí.
+      placeholder: |
+        1. Buscar "Película Y"
+        2. Elegir capítulo/servidor: Servidor 2
+    validations:
+      required: true
+  - type: input
+    id: desde
+    attributes:
+      label: ¿Desde cuándo falla?
+      placeholder: "desde ayer por la tarde / desde la 1.1.3"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Detalles extra
+      description: Otras fuentes que sí funcionan, red (wifi/datos), región si la conoces.

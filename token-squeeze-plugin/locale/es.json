@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Compresor de tokens de entrada",
-    "description": "Reduce drásticamente los tokens de entrada por petición: comprime los resultados de las herramientas al instante, guarda el exceso de forma recuperable y compacta la conversación mucho antes de llegar al límite.",
-    "detail": "docs/DETAIL.md"
-  }
-}

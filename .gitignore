@@ -17,3 +17,12 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+
+# Herramientas de desarrollo externas al proyecto (plugin DSH local)
+/token-squeeze-plugin/
+
+# Código/assets de AI Studio: jamás se compilan dentro del repo
+/public/
+
+# Llave de firma de subida (vive solo en tu equipo y en secretos de CI)
+*.jks

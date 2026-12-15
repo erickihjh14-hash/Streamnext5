@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Input token compressor",
-    "description": "Drastically reduces input tokens per request: compresses tool results on the spot, stores overflow recoverably, and compacts the conversation well before the limit.",
-    "detail": "docs/DETAIL.md"
-  }
-}

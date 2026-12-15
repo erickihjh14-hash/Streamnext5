@@ -72,7 +72,7 @@ fun ProfilesSheet(
     }
 
     ModalBottomSheet(
-        onDismiss = onDismiss,
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface

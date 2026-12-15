@@ -1,0 +1,24 @@
+name: Sugerencia
+description: Una idea para mejorar StreamNext.
+labels: [mejora]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: La idea
+      description: Qué te gustaría que hiciera la app.
+      placeholder: "Poder ordenar los favoritos arrastrando."
+    validations:
+      required: true
+  - type: textarea
+    id: por_que
+    attributes:
+      label: Para qué te serviría
+      description: El problema concreto que te resolvería.
+    validations:
+      required: true
+  - type: textarea
+    id: alternativa
+    attributes:
+      label: Cómo lo resuelves hoy
+      description: Si ya tienes un apaño, cuéntalo para no romperlo.

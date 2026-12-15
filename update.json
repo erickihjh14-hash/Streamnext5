@@ -1,0 +1,9 @@
+{
+  "versionCode": 6,
+  "versionName": "1.1.4",
+  "apkUrl": "https://github.com/erickihjh14-hash/Streamnext5/releases/latest/download/StreamNext.apk",
+  "changeLog": "- Reparación automática de fuentes: si un sitio cambia su estructura, la app lo detecta y ajusta la receta.\n- Arranque más rápido y menos cierres inesperados (con informe para reportar).\n- APK publicado directamente desde GitHub Releases, con verificación SHA-256.",
+  "forceUpdate": false,
+  "isAppEnabled": true,
+  "maintenanceMessage": ""
+}

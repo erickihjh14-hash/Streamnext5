@@ -2,7 +2,9 @@ name: Generar APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    # main/master y las ramas de release: así una versión se validaCOMPLETA
+    # (suite de tests + APK) ANTES de fusionarse a main.
+    branches: [ "main", "master", "release/**" ]
   workflow_dispatch:
 
 jobs:
@@ -33,16 +35,20 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # Una sola invocación: tests + APK comparten daemon y compilación
-      # (antes se compilaba la app dos veces: tests, luego assembleDebug).
-      - name: Tests MEMC + funciones nuevas + compilar APK (una pasada)
+      # Una sola invocación: suite COMPLETA de tests + APK comparten daemon y
+      # compilación. Puerta de calidad previa a publicar (plan, Fase 2):
+      # si un test falla, no hay release que valga.
+      - name: Suite de tests completa + compilar APK (una pasada)
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest \
-            --tests "com.example.player.VSyncMemcEngineTest" \
-            --tests "com.example.player.VideoEnhancementEngineTest" \
-            --tests "com.example.features.SubscriptionAndSportsTest" \
-            :app:assembleDebug
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Subir informe de tests (si algo falla)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/reports/tests/**
 
       - name: Subir APK
         uses: actions/upload-artifact@v4

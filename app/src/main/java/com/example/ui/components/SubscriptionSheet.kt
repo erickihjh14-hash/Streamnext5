@@ -74,7 +74,7 @@ fun SubscriptionSheet(
     var message by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
-        onDismiss = onDismiss,
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface

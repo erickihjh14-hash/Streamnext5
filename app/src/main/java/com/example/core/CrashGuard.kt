@@ -3,6 +3,7 @@ package com.example.core
 import android.content.Context
 import android.content.Intent
 import android.os.Process
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,6 +40,12 @@ object CrashGuard {
         if (!installing.compareAndSet(false, true)) return
         previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         val appContext = context.applicationContext
+        // Crashlytics: recopilación activa en producción. Con este handler
+        // puesto, el handler por defecto de Crashlytics ya no se ejecuta, así
+        // que el reporte se manda explícitamente como no-mortal más abajo.
+        runCatching {
+            FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(true)
+        }
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             handle(appContext, thread, throwable)
         }
@@ -54,6 +61,9 @@ object CrashGuard {
             throwable = throwable,
             timestampMs = System.currentTimeMillis()
         )
+        // Traza completa a Crashlytics (no-mortal: la app se reinicia sola,
+        // pero el fallo queda registrado con el stack real).
+        runCatching { FirebaseCrashlytics.getInstance().recordException(throwable) }
         val prefs = runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         }.getOrNull()

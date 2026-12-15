@@ -1,0 +1,51 @@
+name: Fallo de la app
+description: La app se cierra, se queda colgada o no reproduce algo que antes iba.
+labels: [bug]
+body:
+  - type: textarea
+    id: que_pasa
+    attributes:
+      label: Qué pasa
+      description: Describe el fallo en una o dos frases (qué hace la app y qué debería hacer).
+      placeholder: "Al abrir una serie, el reproductor se queda en negro y vuelve solo al inicio."
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para reproducirlo
+      description: Numerados, para poder repetirlo igual.
+      placeholder: |
+        1. Buscar "Serie X"
+        2. Entrar al capítulo 3
+        3. Pulsar reproducir
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión de la app
+      description: Ajustes → al final de la pantalla, o el número que aparece en el diálogo de actualización.
+      placeholder: "1.1.4"
+    validations:
+      required: true
+  - type: input
+    id: dispositivo
+    attributes:
+      label: Dispositivo y Android
+      placeholder: "Galaxy A54, Android 14"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostico
+    attributes:
+      label: Diagnóstico copiado
+      description: Si la app se cerró, al reabrirla muestra un botón «Copiar diagnóstico». Pégalo aquí (es anónimo).
+      render: shell
+  - type: checkboxes
+    id: checqueo
+    attributes:
+      label: Comprobado
+      options:
+        - label: He probado a reinstalar la última versión antes de reportar.
+        - label: He buscado si ya existe un reporte igual abierto.

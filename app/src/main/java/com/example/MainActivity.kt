@@ -332,8 +332,35 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
         )
     }
 
+    // --- Control remoto (update.json): kill-switch y auto-actualización ---
+    // Se consulta al arrancar (y al reintentar desde el aviso de mantenimiento)
+    // con tiempo de espera corto: si la red falla, la app sigue normalmente.
+    var updateCheckRound by remember { mutableStateOf(0) }
+    var updateStatus by remember { mutableStateOf<com.example.core.UpdateStatus?>(null) }
+    LaunchedEffect(updateCheckRound) {
+        updateStatus = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                com.example.core.AppUpdater.fetchUpdateStatus(context)
+            }.getOrNull()
+        }
+    }
+    val remoteStatus = updateStatus
+    val killSwitchStatus = remoteStatus?.takeIf { !it.isAppEnabled }
+    val mandatoryStatus = remoteStatus?.takeIf {
+        it.isAppEnabled && it.forceUpdate && it.hasUpdateFor(BuildConfig.VERSION_CODE)
+    }
+    val offeredStatus = remoteStatus?.takeIf {
+        it.isAppEnabled && !it.forceUpdate && it.hasUpdateFor(BuildConfig.VERSION_CODE)
+    }
+
     CompositionLocalProvider(com.example.core.LocalUiPerformanceState provides uiPerfState) {
         when {
+            killSwitchStatus != null -> {
+                com.example.ui.components.MaintenanceScreen(
+                    message = killSwitchStatus.maintenanceMessage,
+                    onRetry = { updateCheckRound = updateCheckRound + 1 }
+                )
+            }
             user != null -> {
                 key(user.uid) {
                     CineHubMainShell(
@@ -379,6 +406,19 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
                     skipAutoSignIn = skipAutoSignIn
                 )
             }
+        }
+        // Actualización obligatoria (no descartable) y oferta opcional.
+        val mandatory = mandatoryStatus
+        if (mandatory != null) {
+            com.example.ui.components.ForceUpdateDialog(status = mandatory)
+        }
+        var offerDismissed by remember { mutableStateOf(false) }
+        val offered = offeredStatus
+        if (offered != null && !offerDismissed) {
+            com.example.ui.components.OfferUpdateDialog(
+                status = offered,
+                onDismiss = { offerDismissed = true }
+            )
         }
     }
 }
