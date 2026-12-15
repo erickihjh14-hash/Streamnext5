@@ -45,7 +45,9 @@ class PerformanceAndSearchCacheTest {
         )
         assertTrue(tightBuffer.underMemoryPressure)
         assertTrue(tightBuffer.targetBufferBytes <= 6 * 1024 * 1024)
-        assertTrue(tightBuffer.bufferForPlaybackMs <= 400)
+        // Desde 6d4effb el arranque usa buffer explícito ~600ms (clamp 500-800),
+        // sin multiplicadores: antes era <=400 con el esquema anterior.
+        assertTrue(tightBuffer.bufferForPlaybackMs in 500..800)
         assertTrue(tightBuffer.minBufferMs <= tightBuffer.maxBufferMs)
 
         // Healthy available RAM on flagship gets full spacious buffer
