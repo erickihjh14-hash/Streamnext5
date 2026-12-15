@@ -247,6 +247,10 @@ class StreamFlixSearchScreenTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Cuevana 3 - 1 resultado").assertIsDisplayed()
+        // La lista global antepone la franja de progreso: el resultado puede
+        // quedar bajo el pliegue en la ventana del emulador; scroll hasta él.
+        composeTestRule.onNodeWithTag("search_global_results_list")
+            .performScrollToNode(androidx.compose.ui.test.hasText("Interstellar"))
         composeTestRule.onNodeWithText("Interstellar").assertIsDisplayed()
         // 0-result completed providers stay hidden cleanly
         composeTestRule.onNodeWithText("AnimeFLV - 0 resultados").assertDoesNotExist()
