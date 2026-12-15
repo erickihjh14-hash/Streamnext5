@@ -242,5 +242,5 @@ fun OfferUpdateDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Después") }
         }
-    }
+    )
 }

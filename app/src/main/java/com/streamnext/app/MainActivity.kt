@@ -346,10 +346,10 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
     val remoteStatus = updateStatus
     val killSwitchStatus = remoteStatus?.takeIf { !it.isAppEnabled }
     val mandatoryStatus = remoteStatus?.takeIf {
-        it.isAppEnabled && it.forceUpdate && it.hasUpdateFor(BuildConfig.VERSION_CODE)
+        it.isAppEnabled && it.forceUpdate && it.hasUpdateFor(BuildConfig.VERSION_CODE.toLong())
     }
     val offeredStatus = remoteStatus?.takeIf {
-        it.isAppEnabled && !it.forceUpdate && it.hasUpdateFor(BuildConfig.VERSION_CODE)
+        it.isAppEnabled && !it.forceUpdate && it.hasUpdateFor(BuildConfig.VERSION_CODE.toLong())
     }
 
     CompositionLocalProvider(com.streamnext.app.core.LocalUiPerformanceState provides uiPerfState) {
