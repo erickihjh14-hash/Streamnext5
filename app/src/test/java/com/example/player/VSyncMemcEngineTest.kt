@@ -192,7 +192,9 @@ class VSyncMemcEngineTest {
         // warp de 2 taps por una mezcla de candidatos pesados por consistencia
         // bidireccional — así el hueco se rellena con el contenido correcto, que
         // siempre está desplazado sobre la propia línea de movimiento.
-        assertTrue(synth.contains("1.0 / (1.0 + cost * invTemp)"))
+        // Peso RELATIVO al mejor coste y al cuadrado (antes: absoluto por
+        // candidato, que promediaba los 9 y lavaba los bordes).
+        assertTrue(synth.contains("1.0 / (1.0 + relCost * invTemp)"))
         assertTrue(synth.contains("acc / max(wSum, 0.0001)"))
         // Sin exp(): el peso es racional a propósito (coste transcendental).
         assertFalse(synth.contains("exp("))

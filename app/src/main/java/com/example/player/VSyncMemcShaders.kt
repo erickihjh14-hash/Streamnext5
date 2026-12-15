@@ -436,7 +436,11 @@ internal object VSyncMemcShaders {
                 if (fN.a < 0.5) {
                     float lDiff = calcLuma(texture2D(uTexCurr, nuv).rgb) - lBase;
                     float eW = 1.0 / (1.0 + lDiff * lDiff * 180.0);
-                    float w = 0.65 * eW * (0.25 + 0.75 * fN.b);
+                    // Peso del vecino bajo (0.35): promediar casi a la par con
+                    // el tap central mezclaba vectores de objetos distintos en
+                    // las fronteras y anulaba la competición de hipótesis del
+                    // flujo fino (vector intermedio que no es de nadie = goma).
+                    float w = 0.35 * eW * (0.25 + 0.75 * fN.b);
                     vAcc += decodeFlow48(fN.rg, maxVel) * w;
                     cAcc += fN.b * w;
                     wSum += w;
@@ -461,7 +465,7 @@ internal object VSyncMemcShaders {
             // Zona muerta SUAVE (antes corte duro → paneos lentos que se congelaban
             // y arrancaban a saltos: parches "vacíos").
             float spdPx = length(vel / max(texel, vec2(0.0001)));
-            vel *= smoothstep(0.12, 0.5, spdPx);
+            vel *= smoothstep(0.03, 0.25, spdPx);
 
             // Gate por confianza amplio y gentil (antes con cleanHold → huecos
             // "vacíos" y popping en sus bordes).
@@ -509,6 +513,7 @@ internal object VSyncMemcShaders {
         uniform float uDetailParity; // Reinyección de banda alta (0..1)
         uniform float uGrain;        // Grano/textura de la fuente (0..1)
         uniform float uBypassPreview;
+        uniform float uFrameSeed;        // Índice de par: semilla temporal del grano
         varying vec2 vTexSamplingCoord;
 
         // Hash 2D sin ninguna función trascendental (solo fract/dot/mul/add):
@@ -521,6 +526,15 @@ internal object VSyncMemcShaders {
         }
 
         $MOTION_GATHER_GLSL
+
+        // Peso del extremo "curr" según oclusión: en disoclusión real el píxel
+        // solo existe en UN extremo; promediar ambos crea la doble imagen
+        // (ghosting) que más delata lo sintético. Con oclusión alta se salta
+        // al extremo más cercano en el tiempo en vez de mezclar.
+        float occWeight(float effAlpha, float occMask) {
+            float snapped = effAlpha < 0.5 ? 0.0 : 1.0;
+            return mix(effAlpha, snapped, occMask * 0.85);
+        }
 
         void main() {
             vec2 uv = vTexSamplingCoord;
@@ -566,8 +580,25 @@ internal object VSyncMemcShaders {
             float activeConf = 0.0;
             gatherStabilizedMotion(uv, safeTexel, maxVel, uHasPrevFlow, uWarpStrength, activeVel, activeConf);
 
-            // Método 2 = Cubic Easy-Ease Bezier
-            float effAlpha = (uInterpMethod > 1.5 && uInterpMethod < 2.5) ? (a * a * (3.0 - 2.0 * a)) : a;
+            // Fase consciente de la ACELERACIÓN (sustituye al antiguo
+            // easy-ease del método 2): el smoothstep aceleraba/frenaba el
+            // objeto en cada intervalo — movimiento elástico, muy falso.
+            // Aquí la fase se curva según cómo cambiaba la velocidad entre el
+            // intervalo anterior y este: p(a) = a*v + (v - m0)*a*(a-1), con
+            // m0 = velocidad central estimada. Velocidad constante => fase
+            // lineal exacta; acelerando de verdad => curva suave y física.
+            float effAlpha = a;
+            if (uHasPrevFlow > 0.5) {
+                vec4 pfRaw = texture2D(uTexPrevFlow, uv);
+                if (pfRaw.a < 0.5) {
+                    vec2 prevVel = decodeFlow48(pfRaw.rg, maxVel) * (0.45 + 0.55 * pfRaw.b);
+                    float vv = dot(activeVel, activeVel);
+                    if (vv > 1e-10) {
+                        float rr = clamp(dot(0.5 * (activeVel + prevVel), activeVel) / vv, 0.6, 1.4);
+                        effAlpha = clamp(a + (1.0 - rr) * a * (a - 1.0), 0.0, 1.0);
+                    }
+                }
+            }
             float speedPx = length(activeVel / safeTexel);
 
             vec2 uvP = clamp(uv - activeVel * effAlpha, vec2(0.0), vec2(0.9999));
@@ -579,10 +610,7 @@ internal object VSyncMemcShaders {
             // peso de oclusión (disocclusion shield gentil, rampa ancha y 0.45).
             float costC = length(colC - colP);
             float occMaskC = smoothstep(0.16, 0.46, costC) * (1.0 - activeConf * 0.55);
-            float wCurrC = effAlpha;
-            if (occMaskC > 0.01) {
-                wCurrC = mix(effAlpha, smoothstep(0.25, 0.75, effAlpha), occMaskC * 0.45);
-            }
+            float wCurrC = occWeight(effAlpha, occMaskC);
 
             // Zona sin movimiento apreciable (planos fijos, diálogo, UI): la
             // síntesis simple ya es correcta y gasta 2 taps en vez de 10. Mucho
@@ -611,13 +639,16 @@ internal object VSyncMemcShaders {
                 vec3 cP = texture2D(uTexPrev, clamp(uvP + delta, vec2(0.0), vec2(0.9999))).rgb;
                 vec3 cC = texture2D(uTexCurr, clamp(uvC + delta, vec2(0.0), vec2(0.9999))).rgb;
                 float cost = length(cC - cP);
+                float prevBest = bestCost;
                 bestCost = min(bestCost, cost);
-                float w = 1.0 / (1.0 + cost * invTemp);
+                // Peso RELATIVO al mejor coste visto y al cuadrado: solo el
+                // candidato ganador (o casi) aporta de verdad. Antes se
+                // promediaban los 9 candidatos = blur direccional con estela.
+                float relCost = max(cost - prevBest, 0.0);
+                float w01 = 1.0 / (1.0 + relCost * invTemp);
+                float w = w01 * w01;
                 float occMask = smoothstep(0.16, 0.46, cost) * (1.0 - activeConf * 0.55);
-                float wCurr = effAlpha;
-                if (occMask > 0.01) {
-                    wCurr = mix(effAlpha, smoothstep(0.25, 0.75, effAlpha), occMask * 0.45);
-                }
+                float wCurr = occWeight(effAlpha, occMask);
                 acc += mix(cP, cC, wCurr) * w;
                 wSum += w;
             }
@@ -635,13 +666,13 @@ internal object VSyncMemcShaders {
                     vec3 cP = texture2D(uTexPrev, clamp(uvP + delta, vec2(0.0), vec2(0.9999))).rgb;
                     vec3 cC = texture2D(uTexCurr, clamp(uvC + delta, vec2(0.0), vec2(0.9999))).rgb;
                     float cost = length(cC - cP);
+                    float prevBest = bestCost;
                     bestCost = min(bestCost, cost);
-                    float w = 1.0 / (1.0 + cost * invTemp);
+                    float relCost = max(cost - prevBest, 0.0);
+                    float w01 = 1.0 / (1.0 + relCost * invTemp);
+                    float w = w01 * w01;
                     float occMask = smoothstep(0.16, 0.46, cost) * (1.0 - activeConf * 0.55);
-                    float wCurr = effAlpha;
-                    if (occMask > 0.01) {
-                        wCurr = mix(effAlpha, smoothstep(0.25, 0.75, effAlpha), occMask * 0.45);
-                    }
+                    float wCurr = occWeight(effAlpha, occMask);
                     acc += mix(cP, cC, wCurr) * w;
                     wSum += w;
                 }
@@ -668,7 +699,9 @@ internal object VSyncMemcShaders {
                 vec3 smeared = rgb * 0.36
                     + mix(sA, sB, wCurrC) * 0.32
                     + mix(sC2, sD, wCurrC) * 0.32;
-                rgb = mix(rgb, smeared, clamp(speedPx * 0.30, 0.0, 0.55));
+                // Barrido más presente (hasta 0.75) pero cortado en oclusiones:
+                // sin el corte, el primer plano se barría sobre el fondo.
+                rgb = mix(rgb, smeared, clamp(speedPx * 0.45, 0.0, 0.75) * (1.0 - occMaskC * 0.6));
             }
 
             // (2) PARIDAD DE DETALLE: el warp remuestrea con bilineal, así que el
@@ -690,7 +723,9 @@ internal object VSyncMemcShaders {
                     + texture2D(uTexPrev, clamp(uvP + ty, vec2(0.0), vec2(0.9999))).rgb
                     + texture2D(uTexPrev, clamp(uvP - ty, vec2(0.0), vec2(0.9999))).rgb;
                 detailBand = mix(refP - avgP * 0.25, refC - avgC * 0.25, effAlpha);
-                rgb += detailBand * (uDetailParity * activeConf);
+                // En oclusión la banda alta de ambos extremos no coincide:
+                // reinyectarla crea halo doble. Se atenúa con el mejor coste.
+                rgb += detailBand * (uDetailParity * activeConf * clamp(1.0 - bestCost * 4.0, 0.1, 1.0));
             }
 
             // (3) GRANO: se devuelve la textura de ruido con la magnitud que la
@@ -699,8 +734,19 @@ internal object VSyncMemcShaders {
             if (uGrain > 0.01) {
                 float sigma = length(detailBand) * 0.55;
                 vec2 scenePos = mix(uvP, uvC, effAlpha) / max(uTexelSize, vec2(0.0001));
-                float n = hash12(scenePos) - 0.5;
-                rgb += n * sigma * uGrain;
+                // Grano que HIERVE por frame (semilla = índice de par) y con
+                // croma decorrelada por canal. Antes: hash fijo en la escena =
+                // ruido congelado pegado a los objetos, muy falso en movimiento.
+                // Se atenúa con la velocidad: en una exposición real el grano se
+                // promedia al barrerse la imagen.
+                vec2 gUv = scenePos + vec2(uFrameSeed * 17.0, uFrameSeed * 29.0);
+                vec3 gn = vec3(
+                    hash12(gUv),
+                    hash12(gUv + vec2(31.0, 57.0)),
+                    hash12(gUv + vec2(74.0, 13.0))
+                ) - 0.5;
+                float grainFade = clamp(1.15 - speedPx * 0.05, 0.4, 1.0);
+                rgb += gn * sigma * uGrain * grainFade;
             }
 
             gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
@@ -977,7 +1023,9 @@ internal object VSyncMemcShaders {
             // es poco fiable de verdad (<= 0.25) se funde con el frame real sin
             // deformar, para no multiplicar artefactos de un flujo inexacto.
             float confSafe = clamp(uFlowConfidence, 0.0, 1.0);
-            float realFrameWeight = 1.0 - smoothstep(0.25, 0.55, confSafe);
+            // Tope 0.35: fundir más con el frame sin deformar crea doble
+            // imagen en TODO lo que se mueve cuando la confianza global cae.
+            float realFrameWeight = min(1.0 - smoothstep(0.25, 0.55, confSafe), 0.35);
             if (realFrameWeight > 0.001) {
                 rgb = mix(rgb, texture2D(uTexCurr, uv).rgb, realFrameWeight);
             }

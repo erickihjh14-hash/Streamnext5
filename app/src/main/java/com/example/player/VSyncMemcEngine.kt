@@ -1102,6 +1102,9 @@ internal class VSyncMemcRenderer(
         GLES20.glUniform1f(prog.uniform("uDetailParity"), SYNTH_DETAIL_PARITY)
         GLES20.glUniform1f(prog.uniform("uGrain"), SYNTH_GRAIN)
         GLES20.glUniform1f(prog.uniform("uBypassPreview"), if (bypassPreview) 1.0f else 0.0f)
+        // Semilla del grano: cambia por par fuente (hierve como el grano real),
+        // estable mientras el mismo par se re-presenta en varios vsync.
+        GLES20.glUniform1f(prog.uniform("uFrameSeed"), presentPairSeq.toFloat())
 
         drawQuad(prog.posHandle)
     }
@@ -1717,12 +1720,12 @@ internal class VSyncMemcRenderer(
 
         /**
          * Ángulo de obturador BASE del sintetizador (fracción del intervalo entre
-         * frames que se integra). 0.35 ≈ 126°, lo que da un barrido visible sin
-         * lavar la imagen. El valor final se multiplica por la intensidad de
-         * motion blur que el usuario haya pedido: con el blur apagado no se
-         * emborrona nada.
+         * frames que se integra). 0.5 ≈ 180°: barrido como el cine clásico, el
+         * punto donde el ojo deja de contar frames sintéticos como "fotos".
+         * El valor final se multiplica por la intensidad de motion blur que el
+         * usuario haya pedido: con el blur apagado no se emborrona nada.
          */
-        private const val SYNTH_SHUTTER_ANGLE = 0.35f
+        private const val SYNTH_SHUTTER_ANGLE = 0.5f
 
         /**
          * Reinyección de banda alta (paridad de detalle). El warp remuestrea con

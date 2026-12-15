@@ -72,6 +72,8 @@ class VSyncPhasePacer {
     // panel de 120 Hz. Con 0.5 el patrón sale centrado: emitir,saltar,emitir,saltar.
     private var cadenceAccumulator: Double = CENTERED_CADENCE_SEED
     private var lastCadenceTargetHz: Float = 0f
+    /** Ticks consecutivos con fuente >=48 fps (histéresis del bypass de fluido). */
+    private var fastSourceStableFrames: Int = 0
     private var renderedStillHold: Boolean = false
     private var forceRedrawPending: Boolean = true
 
@@ -183,7 +185,15 @@ class VSyncPhasePacer {
     ): VSyncStepDecision {
         val safeDisplayHz = displayRefreshHz.coerceIn(30f, 240f)
         val sourceFps = (1_000_000_000.0 / smoothedSourcePeriodNs).toFloat().coerceIn(8f, 120f)
-        val targetHz = computeDesiredOutputHz(mode, sourceFps, safeDisplayHz)
+        var targetHz = computeDesiredOutputHz(mode, sourceFps, safeDisplayHz)
+        // Contenido YA fluido (>=48 fps sostenidos): interpolarlo solo suma
+        // artefactos de warp y esa sensación de falso. Con histéresis de 30
+        // ticks para no oscilar si la fuente alterna cadencias. Solo modos
+        // absolutos: los múltiplos exactos 2x/3x son petición explícita.
+        fastSourceStableFrames = if (sourceFps >= 48f) fastSourceStableFrames + 1 else 0
+        if (mode.exactMidFrames == 0 && mode != FrameInterpolationMode.OFF && fastSourceStableFrames >= 30) {
+            targetHz = sourceFps.coerceAtMost(safeDisplayHz)
+        }
 
         val dtNs = if (lastVsyncNs > 0L && vsyncNs > lastVsyncNs) {
             (vsyncNs - lastVsyncNs).coerceIn(2_000_000L, 50_000_000L)
@@ -271,8 +281,11 @@ class VSyncPhasePacer {
         val rawAlpha = phase.toFloat().coerceIn(0.0f, 1.0f)
         val effectiveAlpha = when {
             mode == FrameInterpolationMode.OFF -> 1.0f
-            mode.exactMidFrames == 1 -> quantizeExactMidPhase(rawAlpha, 2)
-            mode.exactMidFrames == 2 -> quantizeExactMidPhase(rawAlpha, 3)
+            // Al más cercano (centrado), no por suelo: con fase de vsync
+            // arbitraria el suelo repetía/saltaba pasos de forma sistemática
+            // (tirón periódico). La función por suelo queda para tests.
+            mode.exactMidFrames == 1 -> quantizeNearestMidPhase(rawAlpha, 2)
+            mode.exactMidFrames == 2 -> quantizeNearestMidPhase(rawAlpha, 3)
             else -> rawAlpha
         }
 
