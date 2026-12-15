@@ -62,7 +62,8 @@ class VideoStreamExtractor(
                         depth = 0,
                         out = out,
                         seen = HashSet(),
-                        rootPageUrl = refererUrl
+                        rootPageUrl = refererUrl,
+                        allowWebViewRender = false
                     )
                 }
                 out
@@ -188,10 +189,23 @@ class VideoStreamExtractor(
         // A1.1: los dos resolvedores de red corren EN PARALELO. Antes eran
         // secuenciales: la via rapida API (2 peticiones) terminaba antes de que
         // el otro resolvedor empezara, y si la API era lenta todo se paraba.
+        // TOPADA a la mitad del presupuesto restante y a prueba de fallos: antes
+        // se esperaba a que AMBOS terminaran sin techo, y si la fase de
+        // proveedores consumía los 20 s, la carrera de embeds nacía con
+        // remainingMs=0 (corte inmediato, cero directos, nada reproducía).
+        // runCatching por rama: que una reviente ya no tumba a la otra ni al detalle.
         val providerAndAjaxServers = coroutineScope {
-            val byProvider = async { collectProviderSpecificServers(doc, rawHtml, pageUrl, useDesktopMode, budget) }
-            val byAjax = async { resolveDooPlayAjaxServers(doc, pageUrl, useDesktopMode) }
-            byProvider.await() to byAjax.await()
+            val byProvider = async {
+                runCatching { collectProviderSpecificServers(doc, rawHtml, pageUrl, useDesktopMode, budget) }
+                    .getOrDefault(emptyList<DiscoveredServer>())
+            }
+            val byAjax = async {
+                runCatching { resolveDooPlayAjaxServers(doc, pageUrl, useDesktopMode) }
+                    .getOrDefault(emptyList<String>())
+            }
+            val providerCapMs = (budget.remainingMs() / 2L).coerceAtLeast(4_000L)
+            withTimeoutOrNull(providerCapMs) { byProvider.await() to byAjax.await() }
+                ?: (emptyList<DiscoveredServer>() to emptyList<String>())
         }
         providerAndAjaxServers.first.forEach { srv ->
             addServerCandidate(srv.label, srv.embedUrl, srv.refererUrl)
@@ -281,10 +295,12 @@ class VideoStreamExtractor(
                         serverDirectCount >= 3 -> 0L
                         serverDirectCount >= 1 -> (550L - (now - firstServerDirectAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
                         existingDirect > 0 -> (500L - (now - startedAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
-                        // Sin ningún directo aún se espera más (9 s, acotado por el
-                        // presupuesto global): muchos embeds tardan >4,8 s en su
-                        // interstitial y el corte dejaba solo embeds sin resolver.
-                        else -> (9_000L - (now - startedAtMs)).coerceAtMost(budgetCeilingMs).coerceAtLeast(0L)
+                        // Sin ningún directo aún: esperar TODO el presupuesto que
+                        // quede (sin tope propio). Los interstitials tardan
+                        // 10-25 s; cortar antes dejaba solo embeds sin resolver
+                        // y nada reproducía. Si hay directo, el arranque sigue
+                        // siendo instantáneo por las ramas de arriba.
+                        else -> budgetCeilingMs
                     }
                     if (remainingWaitMs <= 0L) break
 
@@ -1916,7 +1932,10 @@ class VideoStreamExtractor(
         out: MutableList<ExtractedStream>,
         seen: HashSet<String>,
         rootPageUrl: String,
-        allowExplicitRootEmbed: Boolean = false
+        allowExplicitRootEmbed: Boolean = false,
+        // El prewarm lo pasa a false: nunca debe acaparar el mutex de WebView
+        // (lo necesita el sniffer del player) ni pagar renders en segundo plano.
+        allowWebViewRender: Boolean = true
     ) {
         if (depth > 4 || !embedUrl.startsWith("http") || isAdOrTrackerUrl(embedUrl)) return
         if (!(allowExplicitRootEmbed && depth == 0) && isLikelyWebPageNotEmbed(embedUrl, rootPageUrl)) return
@@ -2422,7 +2441,7 @@ class VideoStreamExtractor(
                     )
                 }
             }
-            if (out.size == beforeCount && depth == 0 && html.length < 16_000) {
+            if (out.size == beforeCount && depth == 0 && allowWebViewRender && html.length < 16_000) {
                 // D. Headless ad-blocked WebView DOM render fallback (only for compact JS interstitials)
                 val rendered = fetcher.renderDomWithWebView(effectiveUrl, useDesktopMode, referer = refererUrl)
                 if (!rendered.isNullOrBlank()) {

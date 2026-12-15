@@ -400,7 +400,12 @@ class WebCatalogExtractor(
                         lowerDetail.contains("/videos/watch/") || lowerDetail.contains("/w/") -> extractPeerTubeOrHtmlDetail(item)
                         else -> extractHtmlDetail(item)
                     }
-                    if (detail.streams.isNotEmpty() || detail.episodes.isNotEmpty()) {
+                    // NO cachear detalles sin ningún directo: son embeds sin
+                    // resolver (p. ej. la extracción cortó por presupuesto) y
+                    // cachearlos hacía que cada toque reprodujera esos embeds
+                    // muertos durante 15 min. Re-extraer siempre es más lento
+                    // pero correcto; con directo (o episodios) sí se cachea.
+                    if (detail.streams.any { it.isDirectMedia } || detail.episodes.isNotEmpty()) {
                         detailCache.put(cacheKey, detail)
                     }
                     detail

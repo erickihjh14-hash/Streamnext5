@@ -25,11 +25,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Seguir Viendo, reduciendo el tiempo de resolución a < 5 ms.
  */
 object ResolvedStreamCache {
-    private const val PREFS_NAME = "cinehub_resolved_stream_cache_v1"
+    // v2: invalida las entradas de la v1 (algunas envenenadas por el prewarm
+    // móvil sin verificar de la build del 14-dic). La próxima escritura recrea.
+    private const val PREFS_NAME = "cinehub_resolved_stream_cache_v2"
     private const val KEY_ENTRIES_JSON = "entries_json"
     private const val MAX_ENTRIES = 96
     private const val SHORT_TOKEN_TTL_MS = 20L * 60L * 1000L // 20 min para tokens firmados/expiry
-    private const val STANDARD_TTL_MS = 90L * 60L * 1000L // 90 min para CDNs estables
+    private const val STANDARD_TTL_MS = 30L * 60L * 1000L // 30 min (antes 90: una URL muerta firmada vivía demasiado)
 
     private data class CacheEntry(
         val embedKey: String,
@@ -177,6 +179,12 @@ object ResolvedStreamCache {
     }
 
     fun clearForTests() {
+        memoryCache.clear()
+        prefs?.edit()?.remove(KEY_ENTRIES_JSON)?.apply()
+    }
+
+    /** Limpieza total (memoria + disco) para el botón de reparación en Ajustes. */
+    fun clear() {
         memoryCache.clear()
         prefs?.edit()?.remove(KEY_ENTRIES_JSON)?.apply()
     }

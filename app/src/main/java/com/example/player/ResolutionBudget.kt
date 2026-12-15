@@ -58,10 +58,10 @@ data class ResolutionBudget(
         const val MIN_RESERVED_MS = 600L
 
         /** Techo normal de resolución: por encima ya es "no responde". */
-        const val DEFAULT_TOTAL_MS = 20_000L
+        const val DEFAULT_TOTAL_MS = 40_000L
 
         /** Techo en gama baja: el hardware lento no puede permitirse más. */
-        const val LOW_END_TOTAL_MS = 13_000L
+        const val LOW_END_TOTAL_MS = 25_000L
 
         /** Arranca un presupuesto nuevo para el dispositivo indicado. */
         fun forDevice(isLowEnd: Boolean, nowMs: Long = System.currentTimeMillis()): ResolutionBudget =
