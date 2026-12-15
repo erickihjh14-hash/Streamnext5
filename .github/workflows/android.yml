@@ -19,6 +19,11 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      # Cachea la distribución de Gradle y las dependencias Maven entre runs:
+      # sin esto cada build descarga todo desde cero (varios minutos).
+      - name: Configurar Gradle (con caché)
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Crear debug keystore (firma debug del proyecto)
         run: |
           if [ ! -f "./debug.keystore" ]; then
@@ -28,25 +33,15 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Tests del motor MEMC
+      # Una sola invocación: tests + APK comparten daemon y compilación
+      # (antes se compilaba la app dos veces: tests, luego assembleDebug).
+      - name: Tests MEMC + compilar APK (una pasada)
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.example.player.VSyncMemcEngineTest" --tests "com.example.player.VideoEnhancementEngineTest"
-
-      - name: Buscar Gradle y compilar APK
-        run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug
-          elif [ -f "./android/gradlew" ]; then
-            cd android
-            chmod +x ./gradlew
-            ./gradlew assembleDebug
-          else
-            echo "ERROR: No se encontró el archivo gradlew en el repositorio."
-            ls -la
-            exit 1
-          fi
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.player.VSyncMemcEngineTest" \
+            --tests "com.example.player.VideoEnhancementEngineTest" \
+            :app:assembleDebug
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
