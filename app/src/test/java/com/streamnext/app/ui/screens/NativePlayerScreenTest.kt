@@ -1233,7 +1233,9 @@ class NativePlayerScreenTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("quick_tracks_tab_subtitles").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("quick_track_sub_off").assertIsDisplayed()
+        // La pestaña antepone el bloque de ajustes (tamaño/delay/intro), así
+        // que "Desactivados" puede quedar bajo el pliegue: scroll hasta él.
+        composeTestRule.onNodeWithTag("quick_track_sub_off").performScrollTo().assertIsDisplayed()
 
         // Close sheet cleanly
         composeTestRule.onNodeWithTag("quick_tracks_close_button").performClick()
