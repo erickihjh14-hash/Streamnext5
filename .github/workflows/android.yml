@@ -48,17 +48,38 @@ jobs:
       - name: Compilar app (Kotlin + KSP)
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:compileDebugKotlin --no-daemon --console=plain
+          # Reintentos: Maven Central devuelve 429 intermitentes al descargar
+          # dependencias; sin reintento, un 429 marca la CI en rojo sin ser
+          # un error del código.
+          attempt=1
+          until ./gradlew :app:compileDebugKotlin --no-daemon --console=plain; do
+            attempt=$((attempt+1))
+            if [ "$attempt" -gt 3 ]; then exit 1; fi
+            echo "Fallo (posible 429 de Maven). Reintento $attempt/3 en 30s..."
+            sleep 30
+          done
 
       - name: Suite de tests completa
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+          attempt=1
+          until ./gradlew :app:testDebugUnitTest --no-daemon --console=plain; do
+            attempt=$((attempt+1))
+            if [ "$attempt" -gt 3 ]; then exit 1; fi
+            echo "Fallo (posible 429 de Maven). Reintento $attempt/3 en 30s..."
+            sleep 30
+          done
 
       - name: Compilar APK debug
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon --console=plain
+          attempt=1
+          until ./gradlew :app:assembleDebug --no-daemon --console=plain; do
+            attempt=$((attempt+1))
+            if [ "$attempt" -gt 3 ]; then exit 1; fi
+            echo "Fallo (posible 429 de Maven). Reintento $attempt/3 en 30s..."
+            sleep 30
+          done
 
       - name: Subir informe de tests (si algo falla)
         if: failure()
