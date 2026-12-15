@@ -591,6 +591,7 @@ fun PlayerQuickTracksSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
+                            .testTag("quick_tracks_subtitles_list")
                     ) {
                         // 3A/4A: ajustes de subtítulo (tamaño/delay) y salto de intro.
                         item(key = "sub_prefs") {

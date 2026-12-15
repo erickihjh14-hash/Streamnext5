@@ -1234,8 +1234,11 @@ class NativePlayerScreenTest {
         composeTestRule.onNodeWithTag("quick_tracks_tab_subtitles").performClick()
         composeTestRule.waitForIdle()
         // La pestaña antepone el bloque de ajustes (tamaño/delay/intro), así
-        // que "Desactivados" puede quedar bajo el pliegue: scroll hasta él.
-        composeTestRule.onNodeWithTag("quick_track_sub_off").performScrollTo().assertIsDisplayed()
+        // que "Desactivados" puede quedar bajo el pliegue y sin componer:
+        // scroll de la lista hasta el nodo, igual que con los servidores.
+        composeTestRule.onNodeWithTag("quick_tracks_subtitles_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("quick_track_sub_off"))
+        composeTestRule.onNodeWithTag("quick_track_sub_off").assertIsDisplayed()
 
         // Close sheet cleanly
         composeTestRule.onNodeWithTag("quick_tracks_close_button").performClick()
