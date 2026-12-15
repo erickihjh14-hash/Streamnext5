@@ -423,12 +423,16 @@ class NativePlayerScreenTest {
         composeTestRule.onNodeWithTag("video_compat_non_gl_switch").assertDoesNotExist()
         composeTestRule.onNodeWithTag("video_preset_tv_compat").assertDoesNotExist()
 
-        // Fluidez ligera defaults start cleanly with HDR + Motion Blur + DLSS Rendimiento + Atmos without heavy stalls
-        composeTestRule.onNodeWithTag("hdr_mode_dynamic").performScrollTo().assertIsSelected()
+        // Defaults "Imagen Perfecta" (V7, v1.2.1) en TV legacy/low-end: pipeline
+        // limpio sin HDR/DLSS/bloom/motion-blur por defecto (OFF), Atmos Movie.
+        // El HDR dinámico sigue siendo la norma en hardware no legacy; aquí el
+        // perfil TV del emulador cae en LEGACY_TV_OR_LOW_END y arranca en OFF,
+        // pero todos los modos siguen siendo seleccionables (ver abajo).
+        composeTestRule.onNodeWithTag("hdr_mode_off").performScrollTo().assertIsSelected()
         composeTestRule.onNodeWithTag("bloom_mode_off").performScrollTo().assertIsSelected()
-        composeTestRule.onNodeWithTag("motion_blur_mode_cinematic").performScrollTo().assertIsSelected()
+        composeTestRule.onNodeWithTag("motion_blur_mode_off").performScrollTo().assertIsSelected()
         composeTestRule.onNodeWithTag("fps_mode_off").performScrollTo().assertIsSelected()
-        composeTestRule.onNodeWithTag("dlss_mode_performance").performScrollTo().assertIsSelected()
+        composeTestRule.onNodeWithTag("dlss_mode_off").performScrollTo().assertIsSelected()
         composeTestRule.onNodeWithTag("atmos_mode_movie").performScrollTo().assertIsSelected()
 
         // Full GPU effects (HDR, 120 Hz, Bloom, DLSS Quality) are all enabled and selectable on TV
