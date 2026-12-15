@@ -35,7 +35,9 @@ class AppNetworkOptimizerTest {
         assertTrue(policy.isDataSavingActive)
         assertEquals(false, policy.allowBackgroundPrefetch)
         assertEquals(false, policy.allowPosterPrefetch)
-        assertEquals(1_400_000, policy.maxStreamBitrateBps)
+        // Cap fijado en 3_500_000 desde 6d4effb (fluidez/arranque rápido);
+        // el valor anterior (1_400_000) quedó obsoleto en este test.
+        assertEquals(3_500_000, policy.maxStreamBitrateBps)
         assertEquals(VideoResolutionPreference.HD_720P, policy.recommendedVideoResolution)
     }
 

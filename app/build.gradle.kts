@@ -184,6 +184,9 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  // org.json real en tests unitarios puros: el jar stub de android.jar tira
+  // "Method ... not mocked" (AppUpdaterTest usa JSONObject sin Robolectric).
+  testImplementation(libs.org.json)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
