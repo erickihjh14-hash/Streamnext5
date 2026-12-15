@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,11 +44,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.SourceHealthState
 import com.example.core.SourceHealthStatus
 import com.example.data.PresetSources
+import com.example.data.extractor.StreamWarmupSettings
 import com.example.data.addons.AddonInstallState
 import com.example.data.addons.ExternalAddonConfig
 import com.example.data.model.HostedMediaItem
@@ -92,6 +95,7 @@ fun SourcesScreen(
     onEnableAllCustomSources: () -> Unit = {},
     sourceHealthState: SourceHealthState = SourceHealthState(),
     onScanAndRepairSources: () -> Unit = {},
+    onRepairPlaybackCaches: () -> Unit = {},
     onToggleHideDeadSources: (Boolean) -> Unit = {},
     onToggleAutoScanOnStartup: (Boolean) -> Unit = {},
     streamPrefetchEnabled: Boolean = true,
@@ -122,6 +126,10 @@ fun SourcesScreen(
     var activeTab by remember {
         mutableStateOf(if (initialShowPersonalServer) SourcesSubTab.PERSONAL_SERVER else SourcesSubTab.WEBSITES)
     }
+
+    var mobilePrewarmAllowed by remember { mutableStateOf(StreamWarmupSettings.mobileAllowed()) }
+    var repairDone by remember { mutableStateOf(false) }
+    val appContext = LocalContext.current
 
     LaunchedEffect(initialShowPersonalServer) {
         if (initialShowPersonalServer) {
@@ -459,6 +467,60 @@ fun SourcesScreen(
                     streamPrefetchEnabled = streamPrefetchEnabled,
                     onToggleStreamPrefetch = onToggleStreamPrefetch
                 )
+            }
+
+            item(key = "playback_repair_card") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Reparación de reproducción",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Si un título no reproduce o se queda cargando, limpia la caché de streams y detalles y restablece la salud de los hosts. La próxima vez que abras un título se re-extraerá desde cero.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            onRepairPlaybackCaches()
+                            repairDone = true
+                        },
+                        modifier = Modifier.testTag("sources_repair_playback_button")
+                    ) {
+                        Text("Limpiar cachés y restablecer salud")
+                    }
+                    if (repairDone) {
+                        Text(
+                            text = "Reparación aplicada. Vuelve a abrir un título para re-extraerlo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Permitir pre-resolución en datos móviles\n(gasta datos en segundo plano para abrir instantáneo)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = mobilePrewarmAllowed,
+                            onCheckedChange = { allowed ->
+                                mobilePrewarmAllowed = allowed
+                                StreamWarmupSettings.setMobileAllowed(appContext, allowed)
+                            },
+                            modifier = Modifier.testTag("sources_mobile_prewarm_switch")
+                        )
+                    }
+                }
             }
 
             item {

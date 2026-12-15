@@ -1,6 +1,7 @@
 package com.example.data.extractor
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -22,6 +23,33 @@ object StreamWarmupSettings {
 
     @Volatile
     private var context: WarmupContext = WarmupContext(warmupEnabled = false)
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    /**
+     * Lee la preferencia persistida del usuario (permitir prewarm en datos
+     * móviles). Llamar una vez al arrancar, antes de [refreshFromConnectivity].
+     */
+    fun init(appContext: Context) {
+        if (prefs != null) return
+        prefs = appContext.applicationContext.getSharedPreferences(
+            "stream_warmup_settings", Context.MODE_PRIVATE
+        )
+        if (prefs?.getBoolean("mobile_allowed", false) == true) {
+            context = context.copy(warmupEnabled = true)
+        }
+    }
+
+    /** ¿El usuario autorizó explícitamente precalentar en datos móviles? */
+    fun mobileAllowed(): Boolean = prefs?.getBoolean("mobile_allowed", false) ?: false
+
+    /** Persiste la autorización y reevalúa la conectividad real al momento. */
+    fun setMobileAllowed(appContext: Context, allowed: Boolean) {
+        if (prefs == null) init(appContext)
+        prefs?.edit()?.putBoolean("mobile_allowed", allowed)?.apply()
+        refreshFromConnectivity(appContext)
+    }
 
     /** Contexto actual (seguro de leer desde cualquier hilo). */
     fun current(): WarmupContext = context
@@ -70,7 +98,7 @@ object StreamWarmupSettings {
             isLowEnd = context.isLowEnd,
             isWifi = isWifi,
             isDataSaver = isDataSaver,
-            warmupEnabled = isWifi
+            warmupEnabled = isWifi || mobileAllowed()
         )
     }
 

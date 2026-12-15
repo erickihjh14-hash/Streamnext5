@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
             // Pre-resolucion: autoriza (o no) el precalentamiento leyendo la red
             // real. Sin esto el prewarm quedaba apagado y no se notaba mejora.
             runCatching {
+                com.example.data.extractor.StreamWarmupSettings.init(this@MainActivity)
                 com.example.data.extractor.StreamWarmupSettings.refreshFromConnectivity(this@MainActivity)
             }
         }
@@ -1421,6 +1422,7 @@ private fun SourcesTabScope(
         onEnableAllCustomSources = { viewModel.enableAllCustomSources() },
         sourceHealthState = sourceHealthState,
         onScanAndRepairSources = { viewModel.scanAndRepairAllSources(force = true) },
+        onRepairPlaybackCaches = { viewModel.clearPlaybackCaches() },
         onToggleHideDeadSources = { hide -> viewModel.setHideDeadSources(hide) },
         onToggleAutoScanOnStartup = { enabled -> viewModel.setAutoScanOnStartup(enabled) },
         streamPrefetchEnabled = streamPrefetchState.enabled,

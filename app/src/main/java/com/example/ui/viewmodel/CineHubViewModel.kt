@@ -722,6 +722,18 @@ class CineHubViewModel(
         }
     }
 
+    /**
+     * Reparación manual de la reproducción (pantalla Fuentes): limpia todo el
+     * estado persistente que puede dejar los streams muertos entre versiones
+     * (caché de streams resueltos, detalles extraídos y salud/cooldowns de hosts).
+     */
+    fun clearPlaybackCaches() {
+        extractor.clearCache()
+        com.example.data.extractor.ResolvedStreamCache.clear()
+        com.example.data.extractor.HostHealthTracker.clear()
+        _statusBanner.value = "Reparación lista: cachés de reproducción limpiados y salud de fuentes restablecida"
+    }
+
     fun setHideDeadSources(hide: Boolean) {
         SourceHealthScanner.setHideDeadSources(hide)
         _statusBanner.value = if (hide) {
