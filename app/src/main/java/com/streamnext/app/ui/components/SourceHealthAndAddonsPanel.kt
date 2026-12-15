@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Whatsapp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -359,12 +360,42 @@ fun SourceHealthScannerCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            // Soporte directo por WhatsApp (canal oficial de difusión).
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        supportContext.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_WHATSAPP_URL))
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .tvFocusRing()
+                    .testTag("sources_support_whatsapp_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Whatsapp,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Escribir por WhatsApp",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
 
 private const val SUPPORT_ISSUES_URL =
     "https://github.com/erickihjh14-hash/Streamnext5/issues"
+
+private const val SUPPORT_WHATSAPP_URL = "https://wa.me/528143365194"
 
 @Composable
 private fun HealthMetricChip(

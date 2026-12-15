@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Soporte rápido (WhatsApp)
+    url: https://wa.me/528143365194
+    about: Dudas y problemas de instalación: te respondemos por WhatsApp.
+  - name: Soporte por correo
+    url: mailto:erickihjh14@gmail.com
+    about: Privacidad, datos y temas legales.
   - name: Guía de instalación (APK)
     url: https://github.com/erickihjh14-hash/Streamnext5#instalar
     about: Cómo instalar el APK en Android y Android TV / Fire TV Stick.

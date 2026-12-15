@@ -68,5 +68,6 @@ implica la aceptación de la nueva versión.
 
 ## 9. Contacto
 
-**[TU_CORREO_DE_SOPORTE]** ·
-[Issues del repositorio](https://github.com/erickihjh14-hash/Streamnext5/issues)
+- Correo: **erickihjh14@gmail.com**
+- WhatsApp: <https://wa.me/528143365194>
+- [Issues del repositorio](https://github.com/erickihjh14-hash/Streamnext5/issues)

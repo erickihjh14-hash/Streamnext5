@@ -21,20 +21,12 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      # Caché con namespace PROPIO: la de gradle/actions guarda bajo
-      # "gradle-<os>-<workflow>-<job>-…", y las ejecuciones fallidas dejaron
-      # una caché envenenada que el run posterior restauraba (falso "rojo").
-      # Este namespace nuevo arranca limpio y solo restaura de sí mismo.
-      - name: Configurar caché de Gradle (namespace propio)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-sn-v3-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            gradle-sn-v3-${{ github.ref_name }}-
-            gradle-sn-v3-
+      # SIN caché de Gradle a propósito: las ejecuciones fallidas dejaron
+      # una caché envenenada bajo actions/cache (incluso con namespace
+      # propio, el restore-keys la seguía restaurando) y el run posterior
+      # salía en rojo aunque el código compilaba en la rama de diagnóstico.
+      # Fiabilidad > velocidad: descargar dependencias es más lento,
+      # pero cada run arranca limpio y el veredicto es real.
 
       - name: Crear debug keystore (firma debug del proyecto)
         run: |

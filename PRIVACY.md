@@ -87,5 +87,6 @@ la app.
 ## 8. Contacto
 
 Para cualquier duda de privacidad o para ejercer tus derechos:
-**[TU_CORREO_DE_SOPORTE]** o mediante los
-[Issues del repositorio](https://github.com/erickihjh14-hash/Streamnext5/issues).
+
+- Correo: **erickihjh14@gmail.com**
+- [Issues del repositorio](https://github.com/erickihjh14-hash/Streamnext5/issues)

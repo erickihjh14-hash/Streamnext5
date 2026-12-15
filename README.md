@@ -130,6 +130,7 @@ secretos y el respaldo de la llave se explican en
 - [Política de privacidad](PRIVACY.md) · [Términos de uso](TERMS.md)
 - [Fluidez e interpolación de frames](docs/FLUJO_Y_FLUIDEZ.md)
 - [Página de descarga](docs/index.html) (GitHub Pages)
+- Soporte: **erickihjh14@gmail.com** · WhatsApp <https://wa.me/528143365194>
 - ¿Un fallo o una fuente caída? Abre un **Issue** con las plantillas
   ([fallo](.github/ISSUE_TEMPLATE/bug_report.yml),
   [fuente caída](.github/ISSUE_TEMPLATE/source_down.yml),
