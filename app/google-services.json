@@ -7,6 +7,35 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:420962628164:android:5605185cb1b2e20df84211",
+        "android_client_info": {
+          "package_name": "com.streamnext.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "420962628164-d1sas2vhsfdcdf5oicpucd98g90lu1lm.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDCYLjx5DL1Ph9EQ2uuKjTAMaCaGG3zwv8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "420962628164-d1sas2vhsfdcdf5oicpucd98g90lu1lm.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:420962628164:android:77f54d71e03beec4f84211",
         "android_client_info": {
           "package_name": "com.aistudio.cinehub.vqmrxp"

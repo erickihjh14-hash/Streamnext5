@@ -21,10 +21,20 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      # Cachea la distribución de Gradle y las dependencias Maven entre runs:
-      # sin esto cada build descarga todo desde cero (varios minutos).
-      - name: Configurar Gradle (con caché)
-        uses: gradle/actions/setup-gradle@v4
+      # Caché con namespace PROPIO: la de gradle/actions guarda bajo
+      # "gradle-<os>-<workflow>-<job>-…", y las ejecuciones fallidas dejaron
+      # una caché envenenada que el run posterior restauraba (falso "rojo").
+      # Este namespace nuevo arranca limpio y solo restaura de sí mismo.
+      - name: Configurar caché de Gradle (namespace propio)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-sn-v3-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            gradle-sn-v3-${{ github.ref_name }}-
+            gradle-sn-v3-
 
       - name: Crear debug keystore (firma debug del proyecto)
         run: |

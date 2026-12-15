@@ -5,7 +5,7 @@
 }
 
 # Preserve Firestore data models used via DocumentSnapshot.toObject()
--keep class com.example.data.model.** { *; }
+-keep class com.streamnext.app.data.model.** { *; }
 
 # Preserve Jsoup, OkHttp, and Media3 dynamic classes
 -dontwarn org.jsoup.nodes.**
