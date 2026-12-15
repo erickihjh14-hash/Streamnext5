@@ -10,6 +10,13 @@ import com.example.core.SourceHealthStatus
 import com.example.core.StreamMetadataPrefetchManager
 import com.example.core.StreamMetadataPrefetchState
 import com.example.data.PresetSources
+import com.example.features.AutoSubtitleStore
+import com.example.features.EpisodeUpdateDetector
+import com.example.features.NewEpisodeNotifier
+import com.example.features.PlaybackTelemetry
+import com.example.features.ProfileManager
+import com.example.features.StreamNextPreferences
+import com.example.features.SubtitleAutoDownloader
 import com.example.data.addons.AddonInstallState
 import com.example.data.addons.ExternalAddonClient
 import com.example.data.addons.ExternalAddonConfig
@@ -306,6 +313,76 @@ class CineHubViewModel(
 
     private val _isLoadingOfficialGuide = MutableStateFlow(false)
     val isLoadingOfficialGuide: StateFlow<Boolean> = _isLoadingOfficialGuide.asStateFlow()
+
+    // Perfiles locales (función 4): el perfil activo decide el modo niños y
+    // el espacio de "continuar viendo".
+    private val _activeProfileId = MutableStateFlow(
+        appContext?.let { ProfileManager.get(it).activeProfileId() }
+    )
+    val activeProfileId: StateFlow<String?> = _activeProfileId.asStateFlow()
+
+    val activeProfile: StateFlow<ProfileManager.Profile?> =
+        _activeProfileId.map { id ->
+            val manager = appContext?.let { ProfileManager.get(it) } ?: return@map null
+            manager.listProfiles().firstOrNull { it.id == id }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val isKidsMode: StateFlow<Boolean> = _activeProfileId
+        .map { id ->
+            val manager = appContext?.let { ProfileManager.get(it) } ?: return@map false
+            manager.listProfiles().firstOrNull { it.id == id }?.kids == true
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun listProfiles(): List<ProfileManager.Profile> =
+        appContext?.let { ProfileManager.get(it).listProfiles() } ?: emptyList()
+
+    fun createProfile(name: String, pin: String?, kids: Boolean) {
+        val manager = appContext?.let { ProfileManager.get(it) } ?: return
+        val profile = manager.createProfile(name = name, pin = pin, kids = kids)
+        selectProfile(profile.id)
+    }
+
+    fun deleteProfile(id: String) {
+        val manager = appContext?.let { ProfileManager.get(it) } ?: return
+        manager.deleteProfile(id)
+        _activeProfileId.value = manager.activeProfileId()
+    }
+
+    fun selectProfile(id: String?) {
+        val manager = appContext?.let { ProfileManager.get(it) } ?: return
+        if (id != null && manager.listProfiles().none { it.id == id }) return
+        manager.setActiveProfile(id)
+        _activeProfileId.value = manager.activeProfileId()
+    }
+
+    fun verifyProfilePin(id: String, pin: String): Boolean {
+        val manager = appContext?.let { ProfileManager.get(it) } ?: return false
+        val profile = manager.listProfiles().firstOrNull { it.id == id } ?: return false
+        return manager.verifyPin(profile, pin)
+    }
+
+    /** userId real de historial: manda el perfil si el usuario creó alguno. */
+    private val historyUserId: String
+        get() = appContext
+            ?.let { ProfileManager.get(it).effectiveUserId(currentUserId) }
+            ?: currentUserId
+
+    /**
+     * Modo niños: deja solo lo familiar en cada fuente. Se aplica al emitir el
+     * catálogo, así cubre Inicio y Buscar con un único filtro y sin trabajo
+     * extra cuando no hay perfil infantil activo.
+     */
+    private fun List<SourceCatalogSection>.applyKidsFilter(): List<SourceCatalogSection> {
+        if (!isKidsMode.value) return this
+        return map { section ->
+            section.copy(
+                items = ProfileManager.filterKidsSafe(section.items) { item ->
+                    item.category.ifBlank { item.title }
+                }
+            )
+        }.filter { it.items.isNotEmpty() }
+    }
 
     val activeDescriptors: StateFlow<List<ExtractionSourceDescriptor>> =
         combine(
@@ -1895,14 +1972,16 @@ class CineHubViewModel(
                                     if (shouldEmitNow) {
                                         hasEmittedFirstCatalogBatch = true
                                         lastCatalogEmitMs = now
-                                        _catalogState.value = UiState.Success(mutableSections.toList())
+                                        _catalogState.value = UiState.Success(
+                                            mutableSections.toList().applyKidsFilter()
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
-                val finalSections = mutableSections.toList()
+                val finalSections = mutableSections.toList().applyKidsFilter()
                 _catalogState.value = UiState.Success(finalSections)
                 if (query.isBlank() && preferences != null) {
                     withContext(Dispatchers.IO) {
@@ -2074,6 +2153,7 @@ class CineHubViewModel(
                     episodes = hostedEpisodes
                 )
                 _selectedDetailState.value = UiState.Success(detail)
+                notifyEpisodeUpdatesIfNeeded(detail)
                 streams.firstOrNull { it.isDirectMedia }?.let { extractor.prewarmStream(it) }
             }
             return
@@ -2091,6 +2171,7 @@ class CineHubViewModel(
                     )
                     val initialDetail = universalDetail.copy(episodes = sortedEps)
                     _selectedDetailState.value = UiState.Success(initialDetail)
+                    notifyEpisodeUpdatesIfNeeded(initialDetail)
                     // En segundo plano buscamos enlaces nativos directos en las webs para sumarlos arriba de los servidores IMDb
                     if (universalRef.mediaType == MediaType.MOVIE) {
                         viewModelScope.launch(Dispatchers.IO) {
@@ -2127,6 +2208,7 @@ class CineHubViewModel(
                 runCatching { externalAddonClient.extractAddonDetail(matchingAddon, item) }
                     .onSuccess { detail ->
                         _selectedDetailState.value = UiState.Success(detail)
+                        notifyEpisodeUpdatesIfNeeded(detail)
                         detail.streams.firstOrNull { it.isDirectMedia }?.let { extractor.prewarmStream(it) }
                     }
                     .onFailure { err ->
@@ -2192,6 +2274,7 @@ class CineHubViewModel(
                         compareBy<ExtractedEpisode> { it.seasonNumber }.thenBy { it.episodeNumber }
                     )
                     _selectedDetailState.value = UiState.Success(resolvedDetail.copy(episodes = sortedEpisodes))
+                    notifyEpisodeUpdatesIfNeeded(resolvedDetail.copy(episodes = sortedEpisodes))
                     val firstEp = sortedEpisodes.firstOrNull()
                     if (firstEp != null) {
                         if (canPrefetchStreamMetadata()) {
@@ -3665,6 +3748,8 @@ class CineHubViewModel(
         _activePlayback.value = newSession
         recordPlaybackToHistory(newSession)
         scheduleBackupStreamsEnrichment(newSession)
+        // Mientras se ve este episodio, dejar en cola el siguiente (opt-in).
+        maybeAutoDownloadNextEpisode(detail, sortedEpisodes, epIdx)
 
         if (canPrefetchStreamMetadata()) {
             sortedEpisodes.getOrNull(epIdx + 1)?.let { nextEpisode ->
@@ -4217,6 +4302,8 @@ class CineHubViewModel(
         httpCode: Int = 0
     ) {
         val session = _activePlayback.value ?: return
+        // Telemetría anónima: SOLO host + categoría, nunca la URL ni el título.
+        reportPlaybackFailure(failedUrl, errorReason, httpCode)
         if (aiRecoveryJob?.isActive == true) return
         val sessionDetailUrl = session.detailUrl
         val sessionEpIdx = session.currentEpisodeIndex
@@ -4694,6 +4781,10 @@ class CineHubViewModel(
     // --- Watch History CRUD & Resume Tracking ---
 
     private fun recordPlaybackToHistory(session: ActivePlaybackSession) {
+        // Subtítulos automáticos: se lanza aquí porque este método es el
+        // embudo único de TODAS las sesiones (película, episodio, offline
+        // excluido dentro de la propia función).
+        maybeDownloadAutoSubtitles(session)
         val streamUrl = session.streams.getOrNull(session.initialStreamIndex)?.url.orEmpty()
         val effectiveMediaType = if (session.currentEpisodeIndex >= 0 || session.episodes.isNotEmpty()) {
             MediaType.SERIES
@@ -4721,7 +4812,7 @@ class CineHubViewModel(
         lastProgressPersistMs = 0L
         viewModelScope.launch {
             repository.recordWatchHistory(
-                userId = currentUserId,
+                userId = historyUserId,
                 title = session.title,
                 detailUrl = session.detailUrl.ifBlank { streamUrl },
                 streamUrl = streamUrl,
@@ -4750,7 +4841,7 @@ class CineHubViewModel(
         lastProgressPersistMs = now
         viewModelScope.launch {
             repository.updateWatchProgress(
-                userId = currentUserId,
+                userId = historyUserId,
                 historyId = docId,
                 positionMs = positionMs,
                 durationMs = durationMs
@@ -5588,6 +5679,161 @@ class CineHubViewModel(
     fun getOfflineCacheSizeBytes(): Long {
         val ctx = appContext ?: return 0L
         return com.example.data.downloads.DownloadCacheHolder.getCacheSizeBytes(ctx)
+    }
+
+    // ------------------------------------------------------------------
+    // Funciones nuevas (v1.1.3): avisos de episodios, subtítulos
+    // automáticos, telemetría anónima y descarga del siguiente episodio.
+    // Todo se engancha en puntos que YA recorrían estas rutas, así que no
+    // se añade ningún trabajo al camino de reproducción cuando la opción
+    // está apagada.
+    // ------------------------------------------------------------------
+
+    /**
+     * Avisos de episodios nuevos: compara el conteo conocido de cada serie
+     * seguida con el del detalle que se acaba de abrir. Solo notifica si
+     * creció (nunca al revés) y guarda el máximo visto.
+     */
+    private fun notifyEpisodeUpdatesIfNeeded(detail: ExtractedMediaDetail) {
+        val context = appContext ?: return
+        if (detail.episodes.isEmpty()) return
+        val key = EpisodeUpdateDetector.seriesKey(detail.item.detailUrl, detail.item.title)
+        viewModelScope.launch {
+            val updates = withContext(Dispatchers.IO) {
+                val current = mapOf(key to (detail.item.title to detail.episodes.size))
+                val updates = EpisodeUpdateDetector.detect(
+                    known = NewEpisodeNotifier.knownCounts(context),
+                    current = current
+                )
+                NewEpisodeNotifier.recordCounts(context, mapOf(key to detail.episodes.size))
+                updates
+            }
+            if (updates.isNotEmpty()) {
+                NewEpisodeNotifier.notifyNewEpisodes(context, updates)
+            }
+        }
+    }
+
+    /** ¿Red sin medidor (WiFi/Ethernet)? Para decidir descargas automáticas. */
+    private fun isUnmeteredNetwork(): Boolean {
+        val context = appContext ?: return false
+        return runCatching {
+            val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+                if (cm == null) return false
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                val network = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(network) ?: return false
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.type == android.net.ConnectivityManager.TYPE_WIFI
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Descarga automática del SIGUIENTE episodio mientras se reproduce el
+     * actual (solo si el usuario la activó y hay red sin medidor). Reusa el
+     * coordinador de descargas existente: misma cola, misma calidad elegida
+     * por el usuario.
+     */
+    private fun maybeAutoDownloadNextEpisode(
+        detail: ExtractedMediaDetail,
+        sortedEpisodes: List<ExtractedEpisode>,
+        currentIndex: Int
+    ) {
+        val context = appContext ?: return
+        val coordinator = downloadCoordinator ?: return
+        val prefs = StreamNextPreferences.get(context)
+        if (!prefs.autoNextEpisodeDownload) return
+        if (!isUnmeteredNetwork()) return
+        val next = sortedEpisodes.getOrNull(currentIndex + 1) ?: return
+        viewModelScope.launch {
+            // prepareQualityOptions ya devuelve Result: no hace falta runCatching.
+            val option = coordinator.prepareQualityOptions(detail, next)
+                .getOrNull()
+                ?.firstOrNull()
+                ?: return@launch
+            val result = coordinator.enqueueDownload(
+                userId = historyUserId,
+                detail = detail,
+                episode = next,
+                selectedOption = option,
+                wifiOnly = true
+            )
+            result.onSuccess { entity ->
+                _statusBanner.value =
+                    "Descargando el siguiente episodio: ${entity.title}"
+            }.onFailure {
+                // Silencioso a propósito: es una cortesía, no un error del usuario.
+            }
+        }
+    }
+
+    /**
+     * Subtítulos automáticos: si la fuente no trae pista y el usuario pegó su
+     * API key de OpenSubtitles, baja el .srt y lo deja en caché para que el
+     * reproductor lo adjunte como pista más.
+     */
+    private fun maybeDownloadAutoSubtitles(session: ActivePlaybackSession) {
+        val context = appContext ?: return
+        if (session.isOfflinePlayback) return
+        val prefs = StreamNextPreferences.get(context)
+        if (!prefs.autoSubtitles) return
+        val apiKey = prefs.openSubtitlesApiKey
+        if (apiKey.isBlank()) return
+        val key = autoSubtitleCacheKey(session)
+        if (key.isBlank()) return
+        if (AutoSubtitleStore.has(key)) return
+        val season = session.episodes.getOrNull(session.currentEpisodeIndex)?.seasonNumber
+        val episode = session.episodes.getOrNull(session.currentEpisodeIndex)?.episodeNumber
+        viewModelScope.launch {
+            val downloaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    SubtitleAutoDownloader.fetchBestSubtitle(
+                        apiKey = apiKey,
+                        title = session.title,
+                        year = session.year.toIntOrNull(),
+                        season = season,
+                        episode = episode,
+                        language = prefs.subtitleLanguage
+                    )
+                }.getOrNull()
+            } ?: return@launch
+            val file = AutoSubtitleStore.write(
+                key = key,
+                srtText = downloaded.srtText,
+                cacheDir = context.cacheDir
+            )
+            if (!file.isNullOrBlank()) {
+                AutoSubtitleStore.put(key, file, downloaded.language)
+            }
+        }
+    }
+
+    /** Clave estable por detalle+episodio para la caché de subtítulos. */
+    private fun autoSubtitleCacheKey(session: ActivePlaybackSession): String =
+        AutoSubtitleStore.keyFor(
+            detailUrl = session.detailUrl,
+            title = session.title,
+            episodeIndex = session.currentEpisodeIndex
+        )
+
+    /** Reporte ANÓNIMO de fallo (solo host + categoría), si el usuario lo permite. */
+    private fun reportPlaybackFailure(failedUrl: String, errorReason: String, httpCode: Int) {
+        val context = appContext ?: return
+        val category = buildString {
+            append(PlaybackTelemetry.sanitizeCategory(errorReason))
+            if (httpCode > 0) append("_http_").append(httpCode)
+        }
+        PlaybackTelemetry.record(
+            context = context,
+            kind = "playback_failure",
+            url = failedUrl,
+            category = category
+        )
     }
 
     private companion object {

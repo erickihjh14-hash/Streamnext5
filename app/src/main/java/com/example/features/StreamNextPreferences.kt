@@ -67,6 +67,21 @@ class StreamNextPreferences(context: Context) {
         get() = prefs.getString(KEY_SEARCH_MIN_QUALITY, "") ?: ""
         set(value) { prefs.edit().putString(KEY_SEARCH_MIN_QUALITY, value).apply() }
 
+    /** Telemetría anónima de fallos (solo host + categoría). Apagable. */
+    var telemetryEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TELEMETRY_ENABLED, true)
+        set(value) { prefs.edit().putBoolean(KEY_TELEMETRY_ENABLED, value).apply() }
+
+    /** API key gratuita de OpenSubtitles para subtítulos automáticos (vacío = desactivado). */
+    var openSubtitlesApiKey: String
+        get() = prefs.getString(KEY_OPENSUBTITLES_API_KEY, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_OPENSUBTITLES_API_KEY, value.trim()).apply() }
+
+    /** Descargar automáticamente el siguiente episodio al reproducir uno (solo WiFi). */
+    var autoNextEpisodeDownload: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_NEXT_DOWNLOAD, false)
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_NEXT_DOWNLOAD, value).apply() }
+
     fun toCloudMap(): Map<String, Any> = mapOf(
         "subtitleLanguage" to subtitleLanguage,
         "autoSubtitles" to autoSubtitles,
@@ -78,6 +93,8 @@ class StreamNextPreferences(context: Context) {
         "smartDownloadQuality" to smartDownloadQuality,
         "searchLanguageFilter" to searchLanguageFilter,
         "searchMinQuality" to searchMinQuality,
+        "telemetryEnabled" to telemetryEnabled,
+        "autoNextEpisodeDownload" to autoNextEpisodeDownload,
         "updatedAtMillis" to System.currentTimeMillis()
     )
 
@@ -92,6 +109,8 @@ class StreamNextPreferences(context: Context) {
         (map["smartDownloadQuality"] as? Boolean)?.let { smartDownloadQuality = it }
         (map["searchLanguageFilter"] as? String)?.let { searchLanguageFilter = it }
         (map["searchMinQuality"] as? String)?.let { searchMinQuality = it }
+        (map["telemetryEnabled"] as? Boolean)?.let { telemetryEnabled = it }
+        (map["autoNextEpisodeDownload"] as? Boolean)?.let { autoNextEpisodeDownload = it }
     }
 
     fun rawPrefs(): SharedPreferences = prefs
@@ -108,6 +127,9 @@ class StreamNextPreferences(context: Context) {
         private const val KEY_SMART_DOWNLOAD_QUALITY = "smart_download_quality"
         private const val KEY_SEARCH_LANGUAGE = "search_language_filter"
         private const val KEY_SEARCH_MIN_QUALITY = "search_min_quality"
+        private const val KEY_TELEMETRY_ENABLED = "telemetry_enabled"
+        private const val KEY_OPENSUBTITLES_API_KEY = "opensubtitles_api_key"
+        private const val KEY_AUTO_NEXT_DOWNLOAD = "auto_next_episode_download"
 
         @Volatile private var instance: StreamNextPreferences? = null
 

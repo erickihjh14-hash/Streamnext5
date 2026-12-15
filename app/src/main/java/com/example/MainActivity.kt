@@ -105,6 +105,8 @@ import com.example.ui.components.HostedEpisodesManagerSheet
 import com.example.ui.components.HostedMediaEditorSheet
 import com.example.ui.components.SiteVerificationDialog
 import com.example.ui.components.SourceEditorSheet
+import com.example.ui.components.ProfilesSheet
+import com.example.ui.components.SubscriptionSheet
 import com.example.ui.components.VidHideApiKeyDialog
 import com.example.ui.components.isTelevisionDevice
 import com.example.ui.components.tvFocusRing
@@ -131,8 +133,14 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.example.features.GitHubUpdateChecker
+import com.example.features.NewEpisodeNotifier
+import com.example.features.PlaybackTelemetry
 
 private enum class AppDestination(
     val label: String,
@@ -191,6 +199,27 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 com.example.data.extractor.StreamWarmupSettings.init(this@MainActivity)
                 com.example.data.extractor.StreamWarmupSettings.refreshFromConnectivity(this@MainActivity)
+            }
+            // Avisos de episodios nuevos: crea el canal de notificación.
+            runCatching { NewEpisodeNotifier.init(this@MainActivity) }
+            // Perfiles: toca el almacén para que el primero se cale al arrancar.
+            runCatching { com.example.features.ProfileManager.get(this@MainActivity) }
+            // Subtítulos automáticos: poda de .srt viejos (7 días).
+            runCatching {
+                com.example.features.AutoSubtitleStore.pruneOld(this@MainActivity.cacheDir)
+            }
+            // Telemetría ANÓNIMA de fallos (función 11): solo host del servidor
+            // y categoría. Sin cuenta Google no sale nada de la app.
+            runCatching {
+                PlaybackTelemetry.sink = { event ->
+                    val uid = Firebase.auth.currentUser?.uid
+                    if (!uid.isNullOrBlank()) {
+                        FirebaseFirestore.getInstance()
+                            .collection("users").document(uid)
+                            .collection("playback_telemetry")
+                            .add(event)
+                    }
+                }
             }
         }
     }
@@ -432,11 +461,75 @@ private fun CineHubMainShell(
     var showVidHideApiKeyDialog by remember { mutableStateOf(false) }
 
     var showBookmarkSheet by remember { mutableStateOf(false) }
+    var showSubscriptionSheet by remember { mutableStateOf(false) }
+    var showProfilesSheet by remember { mutableStateOf(false) }
     var editingBookmark by remember { mutableStateOf<ContentBookmark?>(null) }
     var bookmarkDraft by remember { mutableStateOf<BookmarkDraft?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     StatusBannerCollector(viewModel = viewModel, snackbarHostState = snackbarHostState)
+
+    // Auto-actualización desde GitHub Releases (función 12): un GET al día a
+    // la API pública. Si la versión publicada es mayor que la instalada, se
+    // avisa con el enlace directo al APK.
+    var pendingAppUpdate by remember { mutableStateOf<GitHubUpdateChecker.UpdateInfo?>(null) }
+
+    // Permiso de notificaciones: sin él no pueden mostrarse los avisos de
+    // episodios nuevos (función 2). Se pide una sola vez por sesión.
+    LaunchedEffect(Unit) { requestNotificationsIfNeeded() }
+    LaunchedEffect(Unit) {
+        val checkPrefs = context.getSharedPreferences("github_update_check", Context.MODE_PRIVATE)
+        val lastCheck = checkPrefs.getLong("last_check_ms", 0L)
+        val now = System.currentTimeMillis()
+        if (now - lastCheck < 24L * 60 * 60 * 1000L) return@LaunchedEffect
+        checkPrefs.edit().putLong("last_check_ms", now).apply()
+        val info = withContext(Dispatchers.IO) {
+            runCatching { GitHubUpdateChecker.fetchLatest() }.getOrNull()
+        } ?: return@LaunchedEffect
+        val installed = runCatching { com.example.BuildConfig.VERSION_NAME }.getOrDefault("")
+        if (installed.isNotBlank() && GitHubUpdateChecker.isNewerVersion(info.latestVersion, installed)) {
+            pendingAppUpdate = info
+        }
+    }
+
+    pendingAppUpdate?.let { updateInfo ->
+        AlertDialog(
+            onDismissRequest = { pendingAppUpdate = null },
+            title = { Text("Nueva versión ${updateInfo.latestVersion}") },
+            text = {
+                Text(
+                    "Tienes instalada la ${com.example.BuildConfig.VERSION_NAME}.\n\n" +
+                        "${updateInfo.releaseName}\n\n" +
+                        if (updateInfo.apkDownloadUrl != null) {
+                            "Puedes bajar el APK directamente desde GitHub."
+                        } else {
+                            "Ábrelo en GitHub para bajar el APK."
+                        }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = updateInfo.apkDownloadUrl ?: updateInfo.releasePageUrl
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(target)
+                                )
+                            )
+                        }
+                        pendingAppUpdate = null
+                    }
+                ) {
+                    Text(if (updateInfo.apkDownloadUrl != null) "Descargar APK" else "Ver en GitHub")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAppUpdate = null }) { Text("Más tarde") }
+            }
+        )
+    }
 
     // Enlace compartido (streamnext://watch?url=…&t=…): abre el detalle y
     // al reproducir arranca en el segundo indicado.
@@ -457,6 +550,7 @@ private fun CineHubMainShell(
             runCatching {
                 com.example.features.CloudLibrarySync.pullPreferencesIfNewer(context, currentUserId)
                 com.example.features.CloudLibrarySync.migrateLocalLibraryToCloud(context, currentUserId)
+                com.example.features.CloudLibrarySync.pullHistoryMerge(context, currentUserId)
                 com.example.features.CloudLibrarySync.pushPreferences(context, currentUserId)
             }
         }
@@ -670,7 +764,9 @@ private fun CineHubMainShell(
                                         onOpenPersonalServerTab = {
                                             openPersonalServerInSources = true
                                             currentDestination = AppDestination.SOURCES
-                                        }
+                                        },
+                                        onOpenSubscription = { showSubscriptionSheet = true },
+                                        onOpenProfiles = { showProfilesSheet = true }
                                     )
 
                                     AppDestination.SEARCH -> SearchTabScope(
@@ -997,6 +1093,21 @@ private fun CineHubMainShell(
             )
         }
 
+        // Planes de suscripción (prueba de monetización).
+        if (showSubscriptionSheet) {
+            SubscriptionSheet(
+                onDismiss = { showSubscriptionSheet = false }
+            )
+        }
+
+        // Perfiles (continuar viendo por perfil + modo niños).
+        if (showProfilesSheet) {
+            ProfilesSheet(
+                viewModel = viewModel,
+                onDismiss = { showProfilesSheet = false }
+            )
+        }
+
         PendingVerificationAndDownloadDialogsScope(
             viewModel = viewModel,
             requestNotificationsIfNeeded = ::requestNotificationsIfNeeded
@@ -1143,7 +1254,9 @@ private fun HomeTabScope(
     onSeeAllBookmarks: () -> Unit,
     onSeeAllHistory: () -> Unit,
     onUploadToPersonalServer: () -> Unit,
-    onOpenPersonalServerTab: () -> Unit
+    onOpenPersonalServerTab: () -> Unit,
+    onOpenSubscription: () -> Unit = {},
+    onOpenProfiles: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val catalogState by viewModel.catalogState.collectAsStateWithLifecycle()
@@ -1260,6 +1373,8 @@ private fun HomeTabScope(
             onOpenHostedMedia = { hosted -> viewModel.openMediaDetail(hosted.toCatalogMediaItem()) },
             onUploadToPersonalServer = onUploadToPersonalServer,
             onOpenPersonalServerTab = onOpenPersonalServerTab,
+            onOpenSubscription = onOpenSubscription,
+            onOpenProfiles = onOpenProfiles,
             modifier = Modifier.weight(1f)
         )
     }

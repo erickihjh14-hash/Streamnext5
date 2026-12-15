@@ -177,6 +177,15 @@ interface WebPageFetcher {
         expectDirectMedia: Boolean = true
     ): StreamProbeResult? = null
 
+    /**
+     * Velocidad real de descarga (KB/s) bajando un rango acotado (256 KB).
+     * 0 = no medible (error, no es directo o cliente sin implementar).
+     */
+    suspend fun measureThroughputKbps(
+        url: String,
+        headers: Map<String, String> = emptyMap()
+    ): Long = 0L
+
     fun prewarmConnection(url: String, referer: String? = null) {}
 
     fun prewarmStreamingConnection(url: String, referer: String? = null) {
@@ -741,6 +750,32 @@ class DefaultWebPageFetcher(
         probeClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .build()
+    }
+
+    override suspend fun measureThroughputKbps(
+        url: String,
+        headers: Map<String, String>
+    ): Long = withContext(Dispatchers.IO) {
+        if (!url.startsWith("http", ignoreCase = true)) return@withContext 0L
+        val builder = Request.Builder().url(url)
+        if (!headers.keys.any { it.equals("User-Agent", true) }) {
+            builder.header("User-Agent", DESKTOP_UA)
+        }
+        headers.forEach { (k, v) ->
+            if (!k.equals("X-Allow-Direct-Page", true) && v.isNotBlank()) builder.header(k, v)
+        }
+        builder.header("Range", "bytes=0-262143")
+        val startedNs = System.nanoTime()
+        val bytes = runCatching {
+            client.newCall(builder.build()).execute().use { resp ->
+                if (resp.code !in 200..299) return@use 0
+                resp.body?.bytes()?.size ?: 0
+            }
+        }.getOrDefault(0)
+        if (bytes <= 0) return@withContext 0L
+        val elapsedSec = (System.nanoTime() - startedNs) / 1_000_000_000.0
+        if (elapsedSec <= 0.01) return@withContext 0L
+        (bytes / 1024.0 / elapsedSec).toLong()
     }
 
     override fun prewarmConnection(url: String, referer: String?) {

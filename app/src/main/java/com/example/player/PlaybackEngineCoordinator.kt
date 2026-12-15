@@ -80,6 +80,7 @@ data class StreamDiagnosticResult(
     val status: StreamDiagnosticStatus,
     val httpCode: Int = 0,
     val latencyMs: Long = 0L,
+    val throughputKbps: Long = 0L,
     val detail: String = ""
 ) {
     val sortRank: Int
@@ -395,6 +396,14 @@ object ServerLiveDiagnostics {
         }
     }
 
+    /** "12.4 MB/s" / "640 KB/s" para la UI de servidores. */
+    fun formatSpeed(kbps: Long): String =
+        if (kbps >= 1024L) {
+            String.format(java.util.Locale.US, "%.1f MB/s", kbps / 1024.0)
+        } else {
+            "$kbps KB/s"
+        }
+
     fun sortStreamsByDiagnostics(
         streams: List<ExtractedStream>,
         diagnostics: Map<String, StreamDiagnosticResult>
@@ -404,6 +413,8 @@ object ServerLiveDiagnostics {
             .sortedWith(
                 compareBy<IndexedValue<ExtractedStream>> { (_, stream) ->
                     diagnostics[stream.url]?.sortRank ?: 2
+                }.thenByDescending { (_, stream) ->
+                    diagnostics[stream.url]?.throughputKbps ?: 0L
                 }.thenBy { (_, stream) ->
                     diagnostics[stream.url]?.latencyMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
                 }.thenBy { it.index }
@@ -488,13 +499,24 @@ object ServerLiveDiagnostics {
                     ctLower.contains("dash+xml") ||
                     ctLower.contains("octet-stream")
                 ) -> {
+                // Velocidad real (KB/s) sobre un rango acotado: el usuario ve
+                // "12.4 MB/s · 84 ms" y elige servidor informado, no a ciegas.
+                val kbps = withTimeoutOrNull(4_000L) {
+                    runCatching { fetcher.measureThroughputKbps(cleanUrl, headers) }
+                        .getOrDefault(0L)
+                } ?: 0L
                 StreamDiagnosticResult(
                     streamUrl = stream.url,
                     label = stream.label,
                     status = StreamDiagnosticStatus.LIVE_DIRECT,
                     httpCode = code.takeIf { it > 0 } ?: 200,
                     latencyMs = latency,
-                    detail = "Listo (${latency} ms)"
+                    throughputKbps = kbps,
+                    detail = if (kbps > 0L) {
+                        "${formatSpeed(kbps)} · ${latency} ms"
+                    } else {
+                        "Listo (${latency} ms)"
+                    }
                 )
             }
             probe.reachable -> {

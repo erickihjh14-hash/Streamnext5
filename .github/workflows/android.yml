@@ -35,12 +35,13 @@ jobs:
 
       # Una sola invocación: tests + APK comparten daemon y compilación
       # (antes se compilaba la app dos veces: tests, luego assembleDebug).
-      - name: Tests MEMC + compilar APK (una pasada)
+      - name: Tests MEMC + funciones nuevas + compilar APK (una pasada)
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest \
             --tests "com.example.player.VSyncMemcEngineTest" \
             --tests "com.example.player.VideoEnhancementEngineTest" \
+            --tests "com.example.features.SubscriptionAndSportsTest" \
             :app:assembleDebug
 
       - name: Subir APK

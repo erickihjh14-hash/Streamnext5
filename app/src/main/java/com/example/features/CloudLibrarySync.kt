@@ -3,6 +3,7 @@ package com.example.features
 import android.content.Context
 import com.example.R
 import com.example.data.room.CineHubDatabase
+import com.example.data.room.WatchHistoryEntity
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -178,6 +179,49 @@ object CloudLibrarySync {
         }
         local.rawPrefs().edit().putLong(LOCAL_UPDATED_KEY, cloudUpdated).apply()
         return true
+    }
+
+    /**
+     * Baja el historial de la nube y lo fusiona en local (función 1):
+     * gana la fila con watchedAtMillis más reciente por detalle+episodio.
+     * Así "Continuar viendo" con posición exacta viaja entre dispositivos.
+     */
+    suspend fun pullHistoryMerge(context: Context, cloudUid: String): Boolean {
+        if (cloudUid.isBlank()) return false
+        val appContext = context.applicationContext
+        val dao = CineHubDatabase.getDatabase(appContext).watchHistoryDao()
+        val snap = runCatching {
+            firestore(appContext)
+                .collection("users").document(cloudUid)
+                .collection("history").get().await()
+        }.getOrNull() ?: return false
+        val localRows = dao.observeAllWatchHistory().first()
+        val byKey = localRows.associateBy { it.detailUrl.trim() + "|" + it.episodeLabel }
+        var changed = false
+        for (doc in snap.documents) {
+            val detailUrl = doc.getString("detailUrl").orEmpty()
+            if (detailUrl.isBlank()) continue
+            val episodeLabel = doc.getString("episodeLabel").orEmpty()
+            val watchedAt = doc.getLong("watchedAtMillis") ?: 0L
+            val existing = byKey[detailUrl.trim() + "|" + episodeLabel]
+            if (existing != null && existing.watchedAtMillis >= watchedAt) continue
+            val entity = WatchHistoryEntity(
+                id = existing?.id ?: stableDocId("hist", detailUrl + "|" + episodeLabel),
+                userId = cloudUid,
+                title = doc.getString("title").orEmpty(),
+                detailUrl = detailUrl,
+                streamUrl = doc.getString("streamUrl").orEmpty(),
+                posterUrl = doc.getString("posterUrl").orEmpty(),
+                sourceName = doc.getString("sourceName").orEmpty(),
+                mediaType = doc.getString("mediaType").orEmpty().ifBlank { "movie" },
+                episodeLabel = episodeLabel,
+                positionMs = doc.getLong("positionMs") ?: 0L,
+                durationMs = doc.getLong("durationMs") ?: 0L,
+                watchedAtMillis = watchedAt
+            )
+            runCatching { dao.insertWatchHistory(entity) }.onSuccess { changed = true }
+        }
+        return changed
     }
 
     /** Marca la hora local de edición de prefs para decidir qué lado gana. */

@@ -203,3 +203,71 @@ sin tocar GLSL:
 Con fuente 24p en panel 120 Hz se pide 4:1. Ahí **ninguna** técnica se ve
 perfecta: para calidad máxima conviene limitar la interpolación a 2:1 y dejar el
 resto al panel.
+
+---
+
+# Funciones nuevas (v1.1.3): retención, red y monetización de prueba
+
+## 1. Continuar viendo con sync (`CloudLibrarySync.pullHistoryMerge`)
+Al entrar con cuenta Google se baja el historial de la nube y se fusiona con el
+local: gana la fila con `watchedAtMillis` más reciente por
+detalle+episodio. La posición exacta viaja entre dispositivos.
+
+## 2. Avisos de episodios nuevos (`EpisodeUpdateDetector` + `NewEpisodeNotifier`)
+Al abrir el detalle de una serie se compara el conteo conocido con el actual.
+Si creció, notificación (canal `nuevos_episodios`). Se evalúa al abrir detalle:
+sin WorkManager ni polling, cero gasto en segundo plano.
+
+## 3. Descarga automática del siguiente episodio
+Con el ajuste activado y en WiFi, al reproducir un episodio se encola el
+siguiente con la calidad elegida por el usuario
+(`StreamNextPreferences.autoNextEpisodeDownload`).
+
+## 4. Perfiles con PIN y modo niños (`ProfileManager`)
+Cada perfil tiene su propio «continuar viendo» (el `userId` del historial pasa
+a ser el perfil activo) y el perfil infantil filtra el catálogo a géneros
+familiares (`ProfileManager.filterKidsSafe`, aplicado al emitir el catálogo,
+así cubre Inicio y Buscar). El PIN se guarda como SHA-256 con sal de app:
+bloqueo local, no seguridad bancaria.
+
+## 5. Velocidad real en el selector de servidores
+`WebPageFetcher.measureThroughputKbps` baja un rango acotado (256 KB) y mide
+KB/s reales. El detalle de cada servidor muestra «12.4 MB/s · 84 ms», y el
+orden prioriza servidores rápidos, no solo vivos.
+
+## 6. Subtítulos automáticos (`SubtitleAutoDownloader`)
+Si la fuente no trae pista y el usuario pegó su API key gratuita de
+OpenSubtitles en Ajustes, se baja el .srt y se adjunta como pista más
+(`AutoSubtitleStore` escribe en caché; el reproductor lo suma a las pistas del
+stream).
+
+## 7. Telemetría anónima de fallos (`PlaybackTelemetry`)
+Solo host del servidor + categoría cerrada (`http_403`, `timeout`, `embed_only`,
+`dead`…) + versión. Nunca URL completa, títulos ni cuentas. Apagable en
+Ajustes; sin cuenta Google no sale nada del dispositivo.
+
+## 8. Auto-actualización desde GitHub (`GitHubUpdateChecker`)
+Un GET al día a `releases/latest`. Si la versión publicada supera la instalada,
+aviso con botón para bajar el APK.
+
+## 9. Deportes en vivo (`SportsFilter`)
+Fila propia en Inicio derivada de los canales en vivo (detección por palabras
+clave sin acentos). «mundial» solo cuenta con contexto deportivo extra, para no
+pescar falsos positivos.
+
+## 10. Perfiles/PIN y planes
+
+### Monetización de prueba (`SubscriptionPlans` + `SubscriptionManager`)
+Tres planes: **Lite $5**, **Pro $20**, **Ultra $50** MXN/mes. El cobro pasa por
+un `SubscriptionBillingGateway`; hoy se entrega `SimulatedBillingGateway`
+(simulado, con recibo `TEST-…`) para validar el flujo completo: elegir plan →
+cobrar → activar → restaurar → cancelar. El estado se refleja best-effort en
+`users/{uid}/billing/subscription`.
+
+**Ninguna función depende del plan**: es una prueba de cobro, no de gating.
+Para cobro real se añade la dependencia de Google Play Billing y se implementa
+la misma interfaz contra `BillingClient`; el resto de la app no cambia.
+
+### Guía EPG (`XmltvParser`)
+Parser XMLTV estándar con Jsoup en modo XML (sin dependencias nuevas):
+programas, horas normalizadas a epoch ms UTC y `nowAndNext` por canal.

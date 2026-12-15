@@ -2871,7 +2871,12 @@ fun NativePlayerScreen(
                     val mergedSubtitleTracks = (
                         currentStream.subtitleTracks +
                             capturedSubtitlesByUrl[activeDirectUrl].orEmpty() +
-                            capturedSubtitlesByUrl["__SNIFF_PAGE__"].orEmpty()
+                            capturedSubtitlesByUrl["__SNIFF_PAGE__"].orEmpty() +
+                            com.example.features.AutoSubtitleStore.tracksFor(
+                                detailUrl = session.detailUrl,
+                                title = session.title,
+                                episodeIndex = session.currentEpisodeIndex
+                            )
                         ).distinctBy { it.url }
                     val subtitleConfigs = mergedSubtitleTracks.mapNotNull { sub ->
                         val cleanSub = MediaUrlSanitizer.sanitizeMediaUrl(sub.url)

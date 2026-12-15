@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -89,6 +90,7 @@ import com.example.data.model.MediaType
 import com.example.data.model.SourceCatalogSection
 import com.example.data.model.WatchHistoryItem
 import com.example.ui.components.MediaPosterCard
+import com.example.ui.components.SubscriptionBadge
 import com.example.ui.components.cineItemEnter
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.PersonalServerHomeShelf
@@ -145,7 +147,9 @@ fun HomeScreen(
     onPlayHostedMedia: (HostedMediaItem) -> Unit = {},
     onOpenHostedMedia: (HostedMediaItem) -> Unit = {},
     onUploadToPersonalServer: () -> Unit = {},
-    onOpenPersonalServerTab: () -> Unit = {}
+    onOpenPersonalServerTab: () -> Unit = {},
+    onOpenSubscription: () -> Unit = {},
+    onOpenProfiles: () -> Unit = {}
 ) {
     val sections = (catalogState as? UiState.Success)?.data.orEmpty()
     val derivedCatalog = remember(sections, sortOption) {
@@ -204,12 +208,22 @@ fun HomeScreen(
     val moviesPreview = derivedCatalog.moviesPreview
     val seriesPreview = derivedCatalog.seriesPreview
     val livePreview = derivedCatalog.livePreview
+    // Deportes en vivo (función 10): se derivan de los canales en vivo.
+    val sportsPreview = remember(liveList) {
+        com.example.features.SportsFilter.filterSports(liveList) { item ->
+            listOfNotNull(item.category, item.title).joinToString(" ")
+        }.take(24)
+    }
     val nonEmptySections = derivedCatalog.nonEmptySections
     val featuredItems = derivedCatalog.featuredItems
     val bookmarks = (bookmarksState as? UiState.Success)?.data.orEmpty()
     val historyItems = (historyState as? UiState.Success)?.data.orEmpty()
     val isTv = com.example.core.LocalUiPerformanceState.current?.isTv == true
     var showTvProviderDialog by remember { mutableStateOf(false) }
+    val subscriptionState by com.example.features.SubscriptionManager
+        .get(LocalContext.current)
+        .state
+        .collectAsStateWithLifecycle()
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val gridColumns = when {
@@ -735,6 +749,53 @@ fun HomeScreen(
                             }
                         }
 
+                        // Planes y suscripción (prueba de monetización).
+                        item(key = "home_section_subscription", contentType = "plan_card") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SubscriptionBadge(
+                                    subscription = subscriptionState,
+                                    onClick = onOpenSubscription
+                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                        .copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onOpenProfiles() }
+                                        .testTag("home_profiles_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(
+                                            horizontal = 10.dp,
+                                            vertical = 6.dp
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Person,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Perfiles",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (livePreview.isNotEmpty()) {
                             item(key = "home_section_live", contentType = "catalog_row") {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -750,6 +811,39 @@ fun HomeScreen(
                                         itemsIndexed(
                                             items = livePreview,
                                             key = { idx, item -> "live_${item.sourceId}_${item.id}_${item.detailUrl}" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { idx, item ->
+                                            val accent = accentBySource[item.sourceId] ?: fallbackPrimary
+                                            MediaPosterCard(
+                                                modifier = Modifier.cineItemEnter(idx),
+                                                item = item,
+                                                accentColor = accent,
+                                                onClick = { onOpenMediaDetail(item) },
+                                                onQuickPlay = { onPlayMediaDirectly(item) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Deportes en vivo (función 10): propia fila cuando hay
+                        // canales deportivos, para que no se pierdan entre todos.
+                        if (sportsPreview.isNotEmpty()) {
+                            item(key = "home_section_sports", contentType = "catalog_row") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeader(
+                                        title = "Deportes en vivo (${sportsPreview.size})",
+                                        actionLabel = "Ver todos",
+                                        onActionClick = { onTypeFilterChange(CatalogTypeFilter.LIVE) }
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = sportsPreview,
+                                            key = { idx, item -> "sports_${item.sourceId}_${item.id}_${item.detailUrl}" },
                                             contentType = { _, _ -> "poster_card" }
                                         ) { idx, item ->
                                             val accent = accentBySource[item.sourceId] ?: fallbackPrimary
