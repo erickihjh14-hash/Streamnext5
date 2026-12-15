@@ -35,13 +35,28 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # Una sola invocación: suite COMPLETA de tests + APK comparten daemon y
-      # compilación. Puerta de calidad previa a publicar (plan, Fase 2):
-      # si un test falla, no hay release que valga.
-      - name: Suite de tests completa + compilar APK (una pasada)
+      # ATENCIÓN: los tres pasos van en invocaciones SEPARADAS de Gradle. La
+      # versión anterior («una pasada», commit 60da264) ejecutaba
+      # testDebugUnitTest y assembleDebug en la misma invocación y KSP
+      # explotaba: "ApplicationManager.getApplication() is null". Separadas
+      # funciona (verificado en la rama de diagnóstico).
+      #
+      # Puerta de calidad previa a publicar (plan, Fase 2): suite COMPLETA
+      # de tests; si un test falla, no hay release que valga.
+      - name: Compilar app (Kotlin + KSP)
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          ./gradlew :app:compileDebugKotlin --no-daemon --console=plain
+
+      - name: Suite de tests completa
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Compilar APK debug
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug --no-daemon --console=plain
 
       - name: Subir informe de tests (si algo falla)
         if: failure()

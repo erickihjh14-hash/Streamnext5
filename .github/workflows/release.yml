@@ -19,6 +19,11 @@ permissions:
 
 jobs:
   release:
+    # Si los secretos de firma no están configurados, el trabajo se OMITE en
+    # limpio (revisar docs/CI-SECRETS.md): así un release creado a mano desde
+    # la web no deja una ejecución en rojo, y en cuanto se añadan los secretos
+    # la publicación vuelve a ser automática.
+    if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Descargar código
@@ -43,6 +48,13 @@ jobs:
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
           ls -lh my-upload-key.jks
+
+      # Invocaciones SEPARADAS de Gradle (misma razón que en android.yml):
+      # tests y assembleRelease en una sola llamada rompen KSP.
+      - name: Suite de tests completa
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
 
       - name: Compilar APK release firmado
         env:
