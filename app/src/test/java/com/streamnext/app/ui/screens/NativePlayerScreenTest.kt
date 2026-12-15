@@ -1418,8 +1418,10 @@ class NativePlayerScreenTest {
             isSystemLowMemory = false,
             scaleFactor = 0.78f
         )
-        assertTrue(fastSpec.bufferForPlaybackMs in 120..260)
-        assertTrue(fastSpec.bufferForPlaybackAfterRebufferMs <= 1200)
+        // Desde 6d4effb el buffer es explícito (~600ms arranque / ~2s rebuffer,
+        // clamps 500-800 y 1500-2500) en vez del esquema escalado anterior.
+        assertTrue(fastSpec.bufferForPlaybackMs in 500..800)
+        assertTrue(fastSpec.bufferForPlaybackAfterRebufferMs in 1500..2500)
     }
 
     @Test
