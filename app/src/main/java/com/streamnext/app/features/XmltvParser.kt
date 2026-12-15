@@ -56,6 +56,26 @@ object XmltvParser {
         maxPrograms: Int = 20_000
     ): List<GuideProgram> = withContext(Dispatchers.IO) { parse(input, maxPrograms) }
 
+    /**
+     * Parseo en flujo con reutilización del resultado en
+     * [CatalogSnapshotCache]: si la guía ya parseada sigue vigente se
+     * devuelve sin abrir el stream; si no, se parsea en `Dispatchers.IO`
+     * y el resultado queda guardado para la próxima vez.
+     */
+    suspend fun parseAsyncCached(
+        openStream: () -> InputStream,
+        preferences: android.content.SharedPreferences?,
+        cacheKey: String,
+        maxPrograms: Int = 20_000
+    ): List<GuideProgram> {
+        val cached = com.streamnext.app.data.cache.CatalogSnapshotCache
+            .loadGuide(preferences, cacheKey)
+        if (cached.isNotEmpty()) return cached
+        val parsed = openStream().use { parseAsync(it, maxPrograms) }
+        com.streamnext.app.data.cache.CatalogSnapshotCache.saveGuide(preferences, cacheKey, parsed)
+        return parsed
+    }
+
     private fun drain(parser: StreamParser, maxPrograms: Int): List<GuideProgram> {
         val out = ArrayList<GuideProgram>()
         try {

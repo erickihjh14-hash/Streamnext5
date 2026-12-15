@@ -70,9 +70,21 @@ class CineHubRepository(
     private val activeRoomBookmarks: LocalBookmarkRepository?
         get() = roomBookmarkRepo
 
-    private fun isLocalOnlyUser(userId: String): Boolean {
-        return userId == "guest_user" || userId.startsWith("local_")
-    }
+    private fun isLocalOnlyUser(userId: String): Boolean = isLocalOnlyUserId(userId)
+
+    /**
+     * Bucket local (Room/LocalStore, sin Firestore): sesión de invitado,
+     * sesión `local_*` y perfiles locales `profile_*` (plan de pulido
+     * final). Sin esto, el historial/marcadores de un perfil se leían por
+     * la ruta de Firestore (`users/profile_...`) y la nube los rechazaba.
+     * El ViewModel solo delega en el perfil cuando la cuenta es local; con
+     * cuenta en la nube el bucket sigue siendo el uid.
+     */
+
+    /** Bucket local efectivo para una operación de biblioteca: el explícito
+     *  (perfil) si es local; si no, la sesión local activa. */
+    private fun effectiveLocalBucket(explicitUserId: String?): String? =
+        explicitUserId?.takeIf { isLocalOnlyUser(it) } ?: activeLocalSessionId()
 
     private fun activeLocalSessionId(): String? {
         if (auth.currentUser != null) return null
@@ -382,26 +394,30 @@ class CineHubRepository(
         mediaType: String = MediaType.MOVIE.wireValue,
         category: String,
         notes: String,
-        isFavorite: Boolean
+        isFavorite: Boolean,
+        userId: String? = null
     ): Result<String> {
         val safeMediaType = MediaType.fromWire(mediaType).wireValue
-        activeLocalSessionId()?.let { localId ->
-            val id = activeLocalStore.addBookmark(
-                localId,
-                ContentBookmark(
-                    userId = localId,
-                    title = title.trim().take(120),
-                    url = url.trim().take(500),
-                    sourceName = sourceName.trim().take(60),
-                    posterUrl = posterUrl.trim().take(500),
-                    mediaType = safeMediaType,
-                    category = category,
-                    notes = notes.trim().take(300),
-                    isWatched = false,
-                    isFavorite = isFavorite,
-                    lastOpenedAtMillis = System.currentTimeMillis()
-                )
+        effectiveLocalBucket(userId)?.let { localId ->
+            val bookmark = ContentBookmark(
+                id = "lbm_" + java.util.UUID.randomUUID().toString().take(12),
+                userId = localId,
+                title = title.trim().take(120),
+                url = url.trim().take(500),
+                sourceName = sourceName.trim().take(60),
+                posterUrl = posterUrl.trim().take(500),
+                mediaType = safeMediaType,
+                category = category,
+                notes = notes.trim().take(300),
+                isWatched = false,
+                isFavorite = isFavorite,
+                lastOpenedAtMillis = System.currentTimeMillis()
             )
+            // Mismo id en Room y en el almacén local: la lectura usa Room si
+            // está inyectado y el almacén si no; escribir en ambos mantiene
+            // la migración a la nube (CloudLibrarySync lee de ambos).
+            activeRoomBookmarks?.saveBookmark(localId, bookmark)
+            val id = activeLocalStore.addBookmark(localId, bookmark)
             return Result.success(id)
         }
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
@@ -447,8 +463,9 @@ class CineHubRepository(
         }
     }
 
-    suspend fun updateBookmark(bookmark: ContentBookmark): Result<Unit> {
-        activeLocalSessionId()?.let { localId ->
+    suspend fun updateBookmark(bookmark: ContentBookmark, userId: String? = null): Result<Unit> {
+        effectiveLocalBucket(userId ?: bookmark.userId.ifBlank { null })?.let { localId ->
+            activeRoomBookmarks?.saveBookmark(localId, bookmark)
             activeLocalStore.updateBookmark(localId, bookmark)
             return Result.success(Unit)
         }
@@ -481,8 +498,9 @@ class CineHubRepository(
         }
     }
 
-    suspend fun toggleBookmarkFavorite(bookmarkId: String, isFavorite: Boolean): Result<Unit> {
-        activeLocalSessionId()?.let { localId ->
+    suspend fun toggleBookmarkFavorite(bookmarkId: String, isFavorite: Boolean, userId: String? = null): Result<Unit> {
+        effectiveLocalBucket(userId)?.let { localId ->
+            activeRoomBookmarks?.toggleFavorite(bookmarkId, isFavorite)
             activeLocalStore.toggleBookmarkFavorite(localId, bookmarkId, isFavorite)
             return Result.success(Unit)
         }
@@ -505,8 +523,9 @@ class CineHubRepository(
         }
     }
 
-    suspend fun toggleBookmarkWatched(bookmarkId: String, isWatched: Boolean): Result<Unit> {
-        activeLocalSessionId()?.let { localId ->
+    suspend fun toggleBookmarkWatched(bookmarkId: String, isWatched: Boolean, userId: String? = null): Result<Unit> {
+        effectiveLocalBucket(userId)?.let { localId ->
+            activeRoomBookmarks?.toggleWatched(bookmarkId, isWatched)
             activeLocalStore.toggleBookmarkWatched(localId, bookmarkId, isWatched)
             return Result.success(Unit)
         }
@@ -529,8 +548,9 @@ class CineHubRepository(
         }
     }
 
-    suspend fun markBookmarkOpened(bookmarkId: String): Result<Unit> {
-        activeLocalSessionId()?.let { localId ->
+    suspend fun markBookmarkOpened(bookmarkId: String, userId: String? = null): Result<Unit> {
+        effectiveLocalBucket(userId)?.let { localId ->
+            activeRoomBookmarks?.markOpened(bookmarkId)
             activeLocalStore.markBookmarkOpened(localId, bookmarkId)
             return Result.success(Unit)
         }
@@ -553,8 +573,9 @@ class CineHubRepository(
         }
     }
 
-    suspend fun deleteBookmark(bookmarkId: String): Result<Unit> {
-        activeLocalSessionId()?.let { localId ->
+    suspend fun deleteBookmark(bookmarkId: String, userId: String? = null): Result<Unit> {
+        effectiveLocalBucket(userId)?.let { localId ->
+            activeRoomBookmarks?.deleteBookmark(bookmarkId)
             activeLocalStore.deleteBookmark(localId, bookmarkId)
             return Result.success(Unit)
         }
@@ -1164,6 +1185,9 @@ class CineHubRepository(
     }
 
     companion object {
+        fun isLocalOnlyUserId(userId: String): Boolean =
+            userId == "guest_user" || userId.startsWith("local_") || userId.startsWith("profile_")
+
         fun buildHistoryDocId(
             detailUrl: String,
             episodeLabel: String,

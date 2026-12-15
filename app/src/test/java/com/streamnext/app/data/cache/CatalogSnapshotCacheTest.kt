@@ -98,4 +98,37 @@ class CatalogSnapshotCacheTest {
         )
         assertTrue(expired.isEmpty())
     }
+
+    @Test
+    fun `guide serialize and deserialize round-trips within TTL and expires after`() {
+        val savedAt = 1_700_000_000_000L
+        val programs = listOf(
+            com.streamnext.app.features.XmltvParser.GuideProgram(
+                channelId = "deportes.tele",
+                title = "Partido en vivo",
+                description = "Liga MX",
+                startMs = savedAt,
+                endMs = savedAt + 3_600_000L
+            ),
+            com.streamnext.app.features.XmltvParser.GuideProgram(
+                channelId = "cine.tele",
+                title = "Película",
+                startMs = savedAt + 3_600_000L,
+                endMs = savedAt + 7_200_000L
+            )
+        )
+
+        val json = CatalogSnapshotCache.serializeGuide(programs, timestampMs = savedAt)
+        val restored = CatalogSnapshotCache.deserializeGuide(json, nowMs = savedAt + 60_000L)
+        assertEquals(2, restored.size)
+        assertEquals("deportes.tele", restored[0].channelId)
+        assertEquals("Partido en vivo", restored[0].title)
+        assertEquals(savedAt + 3_600_000L, restored[0].endMs)
+
+        val expired = CatalogSnapshotCache.deserializeGuide(
+            rawJson = json,
+            nowMs = savedAt + 12L * 60 * 60 * 1000L + 1L
+        )
+        assertTrue(expired.isEmpty())
+    }
 }

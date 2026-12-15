@@ -110,7 +110,10 @@ object AutoSubtitleStore {
         val files = runCatching { dir.listFiles() }.getOrNull() ?: return
         val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
         for (file in files) {
-            if (file.lastModified() < cutoff) runCatching { file.delete() }
+            // Solo subtítulos: la carpeta es dedicada, pero ante cualquier
+            // otro fichero ajeno no se toca nada que no sea .srt/.vtt.
+            val isSubtitle = file.extension.equals("srt", true) || file.extension.equals("vtt", true)
+            if (isSubtitle && file.lastModified() < cutoff) runCatching { file.delete() }
         }
         val remaining = runCatching { dir.listFiles() }.getOrNull().orEmpty()
             .filter { it.isFile && (it.extension.equals("srt", true) || it.extension.equals("vtt", true)) }

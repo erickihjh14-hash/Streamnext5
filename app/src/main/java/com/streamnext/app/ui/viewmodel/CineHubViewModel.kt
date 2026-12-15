@@ -1,6 +1,6 @@
-package com.streamnext.app.ui.viewmodel
-
 @file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package com.streamnext.app.ui.viewmodel
 
 import android.content.SharedPreferences
 import android.util.Log
@@ -383,11 +383,14 @@ class CineHubViewModel(
             currentUserId
         }
 
-    /** userId real de historial: manda el perfil si el usuario creó alguno. */
+    /**
+     * userId real de historial: el mismo bucket que usan las LECTURAS
+     * ([effectiveProfileUserId]). Antes usaba ProfileManager sin condición:
+     * con cuenta en la nube + perfil escribía en el bucket local del perfil
+     * pero leía de Firestore (desajuste). Ahora perfil solo manda en local.
+     */
     private val historyUserId: String
-        get() = appContext
-            ?.let { ProfileManager.get(it).effectiveUserId(currentUserId) }
-            ?: currentUserId
+        get() = effectiveProfileUserId(_activeProfileId.value)
 
     /**
      * Modo niños: deja solo lo familiar en cada fuente. Se aplica al emitir el
@@ -4925,7 +4928,7 @@ class CineHubViewModel(
 
     fun deleteHistoryItem(historyId: String) {
         viewModelScope.launch {
-            repository.deleteWatchHistoryItem(currentUserId, historyId)
+            repository.deleteWatchHistoryItem(historyUserId, historyId)
                 .onSuccess {
                     _statusBanner.value = "Eliminado del historial"
                 }
@@ -4937,7 +4940,7 @@ class CineHubViewModel(
 
     fun clearHistory() {
         viewModelScope.launch {
-            repository.clearWatchHistory(currentUserId)
+            repository.clearWatchHistory(historyUserId)
                 .onSuccess {
                     _statusBanner.value = "Historial borrado"
                 }
@@ -5113,7 +5116,8 @@ class CineHubViewModel(
                 mediaType = mediaType,
                 category = category,
                 notes = notes,
-                isFavorite = isFavorite
+                isFavorite = isFavorite,
+                userId = effectiveProfileUserId(_activeProfileId.value)
             ).onSuccess {
                 _statusBanner.value = "Guardado en marcadores"
             }.onFailure { err ->
@@ -5142,7 +5146,7 @@ class CineHubViewModel(
 
     fun updateBookmark(bookmark: ContentBookmark) {
         viewModelScope.launch {
-            repository.updateBookmark(bookmark)
+            repository.updateBookmark(bookmark, userId = effectiveProfileUserId(_activeProfileId.value))
                 .onSuccess {
                     _statusBanner.value = "Marcador actualizado"
                 }
@@ -5154,7 +5158,7 @@ class CineHubViewModel(
 
     fun toggleBookmarkFavorite(bookmark: ContentBookmark) {
         viewModelScope.launch {
-            repository.toggleBookmarkFavorite(bookmark.id, !bookmark.isFavorite)
+            repository.toggleBookmarkFavorite(bookmark.id, !bookmark.isFavorite, userId = effectiveProfileUserId(_activeProfileId.value))
                 .onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Error al actualizar favorito"
                 }
@@ -5163,7 +5167,7 @@ class CineHubViewModel(
 
     fun toggleBookmarkWatched(bookmark: ContentBookmark) {
         viewModelScope.launch {
-            repository.toggleBookmarkWatched(bookmark.id, !bookmark.isWatched)
+            repository.toggleBookmarkWatched(bookmark.id, !bookmark.isWatched, userId = effectiveProfileUserId(_activeProfileId.value))
                 .onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Error al actualizar estado"
                 }
@@ -5172,13 +5176,13 @@ class CineHubViewModel(
 
     fun recordBookmarkOpened(bookmarkId: String) {
         viewModelScope.launch {
-            repository.markBookmarkOpened(bookmarkId)
+            repository.markBookmarkOpened(bookmarkId, userId = effectiveProfileUserId(_activeProfileId.value))
         }
     }
 
     fun deleteBookmark(bookmarkId: String) {
         viewModelScope.launch {
-            repository.deleteBookmark(bookmarkId)
+            repository.deleteBookmark(bookmarkId, userId = effectiveProfileUserId(_activeProfileId.value))
                 .onSuccess {
                     _statusBanner.value = "Marcador eliminado"
                 }

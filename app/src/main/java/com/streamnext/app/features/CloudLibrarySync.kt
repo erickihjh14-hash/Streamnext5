@@ -121,15 +121,27 @@ object CloudLibrarySync {
             val flows = database.bookmarkDao()
             // observeFavorites cubre favoritos; el resto se lee vía la query de usuario
             // genérica usando el usuario local conocido.
-            val localUsers = listOf("local_invitado")
+            // Buckets locales a migrar: sesión de invitado + TODOS los
+            // perfiles locales (plan de pulido final). Antes solo se miraba
+            // `local_invitado`: los favoritos creados bajo un perfil nunca
+            // subían a la nube. Al fusionar por URL gana el más reciente;
+            // la nube guarda un solo juego por cuenta (uid).
+            val localUsers = (listOf("local_invitado", "guest_user") +
+                ProfileManager.get(context).listProfiles().map { it.id }).distinct()
+            val byUrl = mutableMapOf<String, BookmarkRow>()
             for (u in localUsers) {
                 flows.observeBookmarksForUser(u).first().forEach { e ->
-                    all += BookmarkRow(
+                    val row = BookmarkRow(
                         e.title, e.url, e.posterUrl, e.sourceName, e.mediaType,
                         e.category, e.notes, e.isWatched, e.isFavorite, e.lastOpenedAtMillis
                     )
+                    val existing = byUrl[row.url]
+                    if (existing == null || row.lastOpenedAtMillis > existing.lastOpenedAtMillis) {
+                        byUrl[row.url] = row
+                    }
                 }
             }
+            all += byUrl.values
         }
         return all
     }
