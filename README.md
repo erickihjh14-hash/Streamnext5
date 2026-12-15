@@ -39,6 +39,17 @@ tú configuras desde tus propias fuentes y add-ons.
 
 ---
 
+## 🚀 Por qué StreamNext (y no otro reproductor)
+
+| | StreamNext | Apps típicas de «instalar y ver» |
+| :--- | :--- | :--- |
+| 📱 **Android + TV/Fire TV** | ✅ Mismo catálogo y reproductor con mando | ⚠️ Solo móvil (o visor TV básico) |
+| 🔄 **Se repara solo** | ✅ Si una fuente cambia, la app ajusta la receta sin nuevo APK | ❌ Esperar a que publiquen arreglo |
+| 📥 **Offline real** | ✅ Pelis y capítulos descargables, calidad elegible | ⚠️ Opción limitada o de pago |
+| 🔒 **Privacidad clara** | ✅ Sin cuenta obligatoria; datos solo si inicias sesión | ❌ Registro forzoso y rastreo |
+| 🛡️ **Verificable** | ✅ APK firmado + hash SHA-256 en cada Release | ❌ Descargas sin comprobar |
+| 🆓 **Precio** | ✅ **Gratis** (sin tiendas ni suscripción) | 💸 Suscripción mensual |
+
 ## ✨ Qué hace
 
 - 🎬 **Catálogo unificado** — busca en varias fuentes a la vez, ordena por

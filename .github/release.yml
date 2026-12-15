@@ -1,0 +1,20 @@
+# Generación automática de notas de Release (GitHub → Releases).
+# Las categorías agrupan los commits del ciclo en el cuerpo del Release.
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: ✨ Novedades
+      labels:
+        - enhancement
+    - title: 🐛 Correcciones
+      labels:
+        - bug
+    - title: 🛠️ Técnicos / internos
+      labels:
+        - internal
+        - dependencies
+    - title: 📦 Otros cambios
+      labels:
+        - "*"
