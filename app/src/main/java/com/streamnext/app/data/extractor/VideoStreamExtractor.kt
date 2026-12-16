@@ -531,24 +531,31 @@ class VideoStreamExtractor(
                     filtered.add(stream.copy(isVerified = true))
                 }
                 probe.isHardDead || probe.isDamagedOrIncomplete -> {
-                    val lowerPath = stream.url.substringBefore('?').substringBefore('#').lowercase()
-                    val hasBinaryExtension = lowerPath.endsWith(".mp4") ||
-                        lowerPath.endsWith(".mkv") ||
-                        lowerPath.endsWith(".webm") ||
-                        lowerPath.endsWith(".m3u8") ||
-                        lowerPath.endsWith(".mpd")
-                    val isDeadMarker = probe.damageReason.contains("eliminado", ignoreCase = true) ||
-                        probe.damageReason.contains("no disponible", ignoreCase = true) ||
-                        probe.statusCode in setOf(404, 410, 451)
-                    // Si una URL sin extensión de archivo devolvió HTML vivo (ej. página embed, redirector PHP o anti-bot),
-                    // no descartarla: degradarla a embed web para el Extractor Nativo Profundo.
-                    if (!isDeadMarker &&
-                        !hasBinaryExtension &&
-                        (probe.damageReason.contains("HTML", ignoreCase = true) || probe.statusCode in 200..399)
-                    ) {
-                        filtered.add(stream.copy(isDirectMedia = false, isVerified = false))
+                    val terminalHttp = probe.statusCode in setOf(404, 410, 451)
+                    val deadText = probe.damageReason.contains("eliminado", ignoreCase = true) ||
+                        probe.damageReason.contains("no disponible", ignoreCase = true)
+                    when {
+                        terminalHttp -> {
+                            // HTTP terminal: el servidor confirma que no existe. Único descarte duro.
+                        }
+                        stream.isDirectMedia -> {
+                            // NUNCA descartar un directo por el veredicto de la sonda:
+                            // la sonda puede mentir (anti-hotlink, HEAD sin cuerpo,
+                            // BOM en el manifiesto, cookies de sesión). Antes, un
+                            // ".m3u8 corrupto" falso lo borraba y el reproductor se
+                            // quedaba solo con embeds basura. Degradado sin verificar:
+                            // el ranking lo pone tras los verificados, nunca fuera.
+                            filtered.add(stream.copy(isVerified = false))
+                        }
+                        deadText -> {
+                            // Página embed que la propia sonda leyó como eliminada: fuera.
+                        }
+                        else -> {
+                            // Embed no directo marcado dañado: degradar para el
+                            // extractor profundo bajo demanda (puede resolverlo).
+                            filtered.add(stream.copy(isDirectMedia = false, isVerified = false))
+                        }
                     }
-                    // Si es 404/410/451, embed eliminado o archivo binario corrupto confirmado, omitirlo aquí
                 }
                 else -> {
                     // 403/429/5xx transitorios o protegidos por cookies/headers: conservar para ExoPlayer / Proxy Local / WebView

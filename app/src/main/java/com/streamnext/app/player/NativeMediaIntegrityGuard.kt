@@ -195,9 +195,13 @@ object NativeMediaIntegrityGuard {
         if (!expectDirectMedia) return null
 
         val ct = contentType.lowercase()
-        val previewTrim = payloadPreview.trimStart()
+        // BOM al inicio (algunos CDN anteponen U+FEFF al manifiesto): sin
+        // quitarlo, "#EXTM3U" no se reconocía y un HLS bueno caía como
+        // "manifiesto corrupto" (falso positivo de descarte).
+        val previewTrim = payloadPreview.trimStart().trimStart('\uFEFF').trimStart()
         val previewLower = previewTrim.lowercase()
         val lowerUrl = url.lowercase()
+        val ctIsManifest = ct.contains("mpegurl") || ct.contains("vnd.apple.mpegurl")
 
         val isHlsUrl = lowerUrl.contains(".m3u8") ||
             lowerUrl.contains("/m3u8/") ||
@@ -218,8 +222,8 @@ object NativeMediaIntegrityGuard {
             if (ct.startsWith("image/") && !isHlsUrl && !isDashUrl) {
                 return "Archivo no reproducible (tipo $ct)"
             }
-            if (ct.contains("text/html") || ct.contains("application/xhtml") ||
-                previewLower.startsWith("<!doctype") || previewLower.startsWith("<html")
+            if (!ctIsManifest && (ct.contains("text/html") || ct.contains("application/xhtml") ||
+                previewLower.startsWith("<!doctype") || previewLower.startsWith("<html"))
             ) {
                 return "Página HTML en lugar de video"
             }
@@ -239,7 +243,7 @@ object NativeMediaIntegrityGuard {
             }
         }
 
-        if (isHlsUrl && payloadPreview.isNotBlank() && !looksLikeHls && !ct.startsWith("video/") && !looksLikeMp4Binary) {
+        if (isHlsUrl && payloadPreview.isNotBlank() && !looksLikeHls && !ct.startsWith("video/") && !ctIsManifest && !looksLikeMp4Binary) {
             return "Manifiesto HLS corrupto o vacío"
         }
         if (isDashUrl && payloadPreview.isNotBlank() && !looksLikeDash && !ct.startsWith("video/") && !looksLikeMp4Binary) {
@@ -293,6 +297,7 @@ object NativeMediaIntegrityGuard {
     ): StreamFilterOutcome {
         val discarded = LinkedHashMap<String, String>()
         val candidates = mutableListOf<ExtractedStream>()
+        val demotedUrls = mutableSetOf<String>()
 
         streams.forEach { stream ->
             val cleanUrl = MediaUrlSanitizer.sanitizeMediaUrl(stream.url)
@@ -310,8 +315,16 @@ object NativeMediaIntegrityGuard {
             }
             val probe = probesByUrl[stream.url] ?: probesByUrl[cleanUrl]
             if (probe != null && (probe.isHardDead || probe.isDamagedOrIncomplete)) {
-                discarded[stream.url] = probe.damageReason.ifBlank { "Stream corrupto o caído" }
-                return@forEach
+                if (probe.statusCode in setOf(404, 410, 451)) {
+                    // HTTP terminal: muerte confirmada por el servidor.
+                    discarded[stream.url] = probe.damageReason.ifBlank { "Stream corrupto o caído" }
+                    return@forEach
+                }
+                // La sonda puede mentir (anti-hotlink, HEAD, cookies, BOM):
+                // un veredicto "dañado" NO elimina contenido reproducible.
+                // Se conserva degradado al final; el reproductor lo prueba
+                // tras los sanos y antes que quedarse sin nada.
+                demotedUrls.add(cleanUrl)
             }
             candidates.add(stream.copy(url = cleanUrl))
         }
@@ -334,7 +347,8 @@ object NativeMediaIntegrityGuard {
 
         val hasDirect = deduped.values.any { it.isDirectMedia }
         val sorted = deduped.values.sortedWith(
-            compareByDescending<ExtractedStream> { if (preferDirectOnlyWhenAvailable && hasDirect && it.isDirectMedia) 1 else 0 }
+            compareByDescending<ExtractedStream> { if (it.url in demotedUrls) 0 else 1 }
+                .thenByDescending { if (preferDirectOnlyWhenAvailable && hasDirect && it.isDirectMedia) 1 else 0 }
                 .thenByDescending { classifyStreamLanguage(it).rank }
                 .thenByDescending { if (it.isVerified) 1 else 0 }
                 .thenByDescending {
