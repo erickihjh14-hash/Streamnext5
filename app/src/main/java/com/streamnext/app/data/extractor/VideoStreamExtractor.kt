@@ -204,8 +204,17 @@ class VideoStreamExtractor(
                     .getOrDefault(emptyList<String>())
             }
             val providerCapMs = (budget.remainingMs() / 2L).coerceAtLeast(4_000L)
-            withTimeoutOrNull(providerCapMs) { byProvider.await() to byAjax.await() }
-                ?: (emptyList<DiscoveredServer>() to emptyList<String>())
+            // Rescate por rama: antes un solo timeout tiraba AMBOS resultados
+            // (incluido lo ya descubierto offline). Ahora cada rama tiene su
+            // techo y la que termine a tiempo conserva lo suyo.
+            val providerResult = withTimeoutOrNull(providerCapMs) { byProvider.await() }
+                ?: emptyList()
+            val ajaxCapMs = (budget.remainingMs() / 3L).coerceAtLeast(3_000L)
+            val ajaxResult = withTimeoutOrNull(ajaxCapMs) { byAjax.await() }
+                ?: emptyList()
+            if (!byProvider.isCompleted) byProvider.cancel()
+            if (!byAjax.isCompleted) byAjax.cancel()
+            providerResult to ajaxResult
         }
         providerAndAjaxServers.first.forEach { srv ->
             addServerCandidate(srv.label, srv.embedUrl, srv.refererUrl)
@@ -623,6 +632,35 @@ class VideoStreamExtractor(
             }
         }
 
+        // 1b. Barrido OFFLINE de botones `data-option` (CineCalidad y familia
+        // DooPlay publican la URL del embed ya literal en el HTML). Va ANTES
+        // que cualquier paso de red: si la vía API/AJAX se cuelga o el sitio
+        // no expone endpoint, estos servidores ya están en `out` y no se pierden.
+        doc.select("#playeroptionsul li[data-option], li[data-option], button[data-option]")
+            .filterNot { el ->
+                isExcludedDomContext(el) ||
+                    el.hasClass("dooplay_player_option_trailer") ||
+                    el.text().contains("trailer", ignoreCase = true)
+            }
+            .forEachIndexed { idx, el ->
+                val rawOption = el.attr("data-option").trim()
+                val decoded = when {
+                    rawOption.startsWith("http", true) -> rawOption
+                    rawOption.startsWith("//") -> "https:$rawOption"
+                    rawOption.startsWith("/") -> normalizeCandidateUrl(rawOption, pageUrl)
+                    isBase64Http(rawOption) -> decodeBase64String(rawOption)
+                    else -> ""
+                }.trim()
+                val unwrapped = unwrapQueryUrlParam(decoded)
+                if (unwrapped.startsWith("http", true) && !isAdOrTrackerUrl(unwrapped) &&
+                    out.none { it.embedUrl == unwrapped }
+                ) {
+                    val name = el.text().trim().takeIf { it.length in 2..36 } ?: "Servidor ${idx + 1}"
+                    val label = if (name.contains("[", true)) name else "$name [LAT]"
+                    out.add(DiscoveredServer(label, unwrapped, pageUrl))
+                }
+            }
+
         // 2. WordPress FastAPI (`/wp-api/v1/single/...` -> `/wp-api/v1/player?postId=...&demo=0`)
         //    Devuelve TODOS los embeds en 2 peticiones, en vez de descender por
         //    HTML nivel por nivel. La familia incluye PoseidonHD2 (comparte el
@@ -637,7 +675,12 @@ class VideoStreamExtractor(
                 budgetRemainingMs = budget.remainingMs(),
                 note = "via rapida API - " + FastApiHostFamily.reasonFor(host, rawHtml)
             )
-            out.addAll(resolveCuevanaFastApiServers(origin, pageUrl))
+            // Techo por paso: si el sitio no expone la API (404/lento), este
+            // paso no puede quemar el presupuesto entero de proveedores.
+            out.addAll(
+                withTimeoutOrNull(8_000L) { resolveCuevanaFastApiServers(origin, pageUrl) }
+                    .orEmpty()
+            )
         }
 
         // 3. SoloLatino (`button.server-btn`, `[data-player-token]`, `[data-server-url]`, Laravel Sanctum CSRF + PoW AES/JWT `dataLink`)
@@ -647,7 +690,11 @@ class VideoStreamExtractor(
                 ".server-item[data-url], .servers-list li[data-url], .player-options li[data-link], ul.server-list button"
         )
         if (soloBtns.isNotEmpty() && origin.isNotBlank()) {
-            out.addAll(resolveSoloLatinoButtons(soloBtns, origin, pageUrl, csrfMetaToken))
+            out.addAll(
+                withTimeoutOrNull(10_000L) {
+                    resolveSoloLatinoButtons(soloBtns, origin, pageUrl, csrfMetaToken)
+                }.orEmpty()
+            )
         }
 
         // 3b. DooPlay WordPress player options (`li.dooplay_player_option[data-post][data-nume][data-type]`)
@@ -658,7 +705,10 @@ class VideoStreamExtractor(
                     el.text().contains("trailer", ignoreCase = true)
             }
         if (dooPlayBtns.isNotEmpty() && origin.isNotBlank()) {
-            out.addAll(resolveDooPlayOptions(dooPlayBtns, origin, pageUrl))
+            out.addAll(
+                withTimeoutOrNull(8_000L) { resolveDooPlayOptions(dooPlayBtns, origin, pageUrl) }
+                    .orEmpty()
+            )
         }
 
         // 4. FlixLatam / Lazy iframes (`div.pframe iframe`, `#player iframe`, `[data-embed]`, `[data-iframe]`)
@@ -1009,7 +1059,11 @@ class VideoStreamExtractor(
             }
 
             val singleUrl = "$origin/wp-api/v1/single/$postType?slug=$encodedSlug&postType=$postType"
-            val singleRaw = fetcher.fetchHttp(singleUrl, useDesktopMode = true, referer = pageUrl)
+            // Endpoint JSON de API: sin fallback WebView (si no existe, el
+            // render tardaba ~15 s por endpoint y quemaba todo el presupuesto).
+            val singleRaw = fetcher.fetchHttpFast(
+                singleUrl, useDesktopMode = true, referer = pageUrl, allowWebViewFallback = false
+            )
             val singleRoot = JSONObject(singleRaw)
             val dataObj = singleRoot.optJSONObject("data") ?: return emptyList()
             val postId = if (isEpisode) {
@@ -1020,10 +1074,11 @@ class VideoStreamExtractor(
             }
             if (postId <= 0) return emptyList()
 
-            val playerRaw = fetcher.fetchHttp(
+            val playerRaw = fetcher.fetchHttpFast(
                 "$origin/wp-api/v1/player?postId=$postId&demo=0",
                 useDesktopMode = true,
-                referer = pageUrl
+                referer = pageUrl,
+                allowWebViewFallback = false
             )
             val playerData = JSONObject(playerRaw).optJSONObject("data") ?: return emptyList()
             val embeds = playerData.optJSONArray("embeds") ?: return emptyList()
@@ -2396,7 +2451,11 @@ class VideoStreamExtractor(
         }
 
         // C. Follow bridge / JS redirect hops & nested iframes
-        if (out.size == beforeCount && depth < 4) {
+        // OJO: la puerta es "aún sin directos", no "out sin cambios": pasos
+        // genéricos previos pueden añadir basura no-directa y con la puerta
+        // anterior jamás se seguían el redirect JS (espejos VOE) ni el
+        // formulario de reto (Vimeos/VidHide) — nada reproducía.
+        if (out.none { it.isDirectMedia } && depth < 4) {
             val jsRedirect = findJsOrMetaRedirect(html)
                 ?: extractUnpackedJsPayloads(html).firstNotNullOfOrNull { findJsOrMetaRedirect(it) }
             if (!jsRedirect.isNullOrBlank()) {

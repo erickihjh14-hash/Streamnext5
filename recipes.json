@@ -1,4 +1,70 @@
 {
   "recipes": [
+    {
+      "recipeId": "cinecalidad.am",
+      "version": 3,
+      "origin": "https://www.cinecalidad.am",
+      "notes": "URLs de embed literales en li[data-option] del tema DooPlay (verificado en vivo 2026-12-15: vimeos/videoapp/voe sin iframes ni AJAX).",
+      "serverButtons": "#playeroptionsul li[data-option]|li[data-option]|button[data-option]|.dooplay_player_option[data-option]",
+      "iframeSelectors": "iframe[src]|iframe[data-src]",
+      "nextDataKeys": "",
+      "linkAttributes": "data-option|data-embed|data-url|data-src|src|href",
+      "directLinks": "[data-option]"
+    },
+    {
+      "recipeId": "poseidonhd2.co",
+      "version": 3,
+      "origin": "https://poseidonhd2.co",
+      "notes": "Misma familia WordPress cinematografica: botones de servidor con URL en data-* e iframes lazy; la via FastAPI puede no existir en todos los espejos.",
+      "serverButtons": "#playeroptionsul li[data-option]|li[data-option]|button[data-option]|.optnslst li[data-src]|[data-player-token]|[data-server-url]",
+      "iframeSelectors": "iframe[src]|iframe[data-src]|iframe[data-lazy-src]",
+      "nextDataKeys": "videos|players|embeds",
+      "linkAttributes": "data-option|data-embed|data-url|data-src|data-lazy-src|src|href",
+      "directLinks": "[data-option]|[data-embed]|iframe[src]"
+    },
+    {
+      "recipeId": "poseidonhd2.com",
+      "version": 3,
+      "origin": "https://poseidonhd2.com",
+      "notes": "Espejo de PoseidonHD2: mismos selectores que poseidonhd2.co.",
+      "serverButtons": "#playeroptionsul li[data-option]|li[data-option]|button[data-option]|.optnslst li[data-src]|[data-player-token]|[data-server-url]",
+      "iframeSelectors": "iframe[src]|iframe[data-src]|iframe[data-lazy-src]",
+      "nextDataKeys": "videos|players|embeds",
+      "linkAttributes": "data-option|data-embed|data-url|data-src|data-lazy-src|src|href",
+      "directLinks": "[data-option]|[data-embed]|iframe[src]"
+    },
+    {
+      "recipeId": "cuevana.gs",
+      "version": 2,
+      "origin": "https://cuevana.gs",
+      "notes": "Next.js __NEXT_DATA__ (videos) + botones data-option; FastAPI wp-api/v1 cuando el espejo lo expone.",
+      "serverButtons": "li[data-option]|button[data-option]|[data-option]",
+      "iframeSelectors": "iframe[src]|iframe[data-src]",
+      "nextDataKeys": "videos|players|embeds|thisMovie",
+      "linkAttributes": "data-option|data-embed|data-url|data-src|src|href",
+      "directLinks": "[data-option]"
+    },
+    {
+      "recipeId": "cuevana.biz",
+      "version": 2,
+      "origin": "https://cuevana.biz",
+      "notes": "Espejo de Cuevana: mismos selectores que cuevana.gs.",
+      "serverButtons": "li[data-option]|button[data-option]|[data-option]",
+      "iframeSelectors": "iframe[src]|iframe[data-src]",
+      "nextDataKeys": "videos|players|embeds|thisMovie",
+      "linkAttributes": "data-option|data-embed|data-url|data-src|src|href",
+      "directLinks": "[data-option]"
+    },
+    {
+      "recipeId": "cuevana.pro",
+      "version": 2,
+      "origin": "https://cuevana.pro",
+      "notes": "Espejo de Cuevana: mismos selectores que cuevana.gs.",
+      "serverButtons": "li[data-option]|button[data-option]|[data-option]",
+      "iframeSelectors": "iframe[src]|iframe[data-src]",
+      "nextDataKeys": "videos|players|embeds|thisMovie",
+      "linkAttributes": "data-option|data-embed|data-url|data-src|src|href",
+      "directLinks": "[data-option]"
+    }
   ]
 }

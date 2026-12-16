@@ -232,7 +232,8 @@ class VidHideHostingService(
             "vidhide", "streamhide", "guccihide", "ahvsh", "odvidhide",
             "dhtpre", "peytone", "ryderjet", "smoothpre", "movearnpre",
             "earnvids", "mivalyo", "dintezuvio", "bingezove", "callistanise",
-            "minochinos", "fdews", "dingtezuni", "dinisglows"
+            "minochinos", "fdews", "dingtezuni", "dinisglows",
+            "vimeos", "videoapp"
         )
 
         val VIDHIDE_ROTATING_MIRRORS = listOf(
