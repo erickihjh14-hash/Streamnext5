@@ -19,26 +19,43 @@ permissions:
 
 jobs:
   release:
-    # Si los secretos de firma no están configurados, el trabajo se OMITE en
-    # limpio (revisar docs/CI-SECRETS.md): así un release creado a mano desde
-    # la web no deja una ejecución en rojo, y en cuanto se añadan los secretos
-    # la publicación vuelve a ser automática.
-    if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
     runs-on: ubuntu-latest
     steps:
+      # El contexto `secrets` NO es válido en el `if:` de un job (GitHub lo
+      # rechaza al parsear). Se verifica en un paso vía env y el resto de
+      # pasos se condicionan a su output: sin secretos, salida limpia en
+      # verde con aviso, sin corrida en rojo.
+      - name: Verificar secretos de firma
+        id: signing_secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "has=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Faltan secretos de firma (KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD). Ver docs/CI-SECRETS.md. Release omitido."
+          fi
+
       - name: Descargar código
+        if: steps.signing_secrets.outputs.has == 'true'
         uses: actions/checkout@v4
 
       - name: Configurar Java 21
+        if: steps.signing_secrets.outputs.has == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Configurar Gradle (con caché)
+        if: steps.signing_secrets.outputs.has == 'true'
         uses: gradle/actions/setup-gradle@v4
 
       - name: Reconstruir la llave de firma desde el secreto
+        if: steps.signing_secrets.outputs.has == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
@@ -52,11 +69,13 @@ jobs:
       # Invocaciones SEPARADAS de Gradle (misma razón que en android.yml):
       # tests y assembleRelease en una sola llamada rompen KSP.
       - name: Suite de tests completa
+        if: steps.signing_secrets.outputs.has == 'true'
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
 
       - name: Compilar APK release firmado
+        if: steps.signing_secrets.outputs.has == 'true'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -66,6 +85,7 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon --console=plain
 
       - name: Localizar y renombrar el APK a nombre estable
+        if: steps.signing_secrets.outputs.has == 'true'
         id: apk
         run: |
           APK=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -1)
@@ -78,6 +98,7 @@ jobs:
           sha256sum StreamNext.apk | tee StreamNext.apk.sha256
 
       - name: Publicar en Releases (APK + SHA-256)
+        if: steps.signing_secrets.outputs.has == 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
