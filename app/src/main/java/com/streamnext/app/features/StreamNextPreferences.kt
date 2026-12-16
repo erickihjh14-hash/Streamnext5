@@ -82,6 +82,16 @@ class StreamNextPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_NEXT_DOWNLOAD, false)
         set(value) { prefs.edit().putBoolean(KEY_AUTO_NEXT_DOWNLOAD, value).apply() }
 
+    /** Guía de bienvenida de 3 pantallas ya mostrada (primer inicio). */
+    var onboardingCompleted: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+        set(value) { prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, value).apply() }
+
+    /** Dispositivo elegido en el onboarding: `low`, `powerful` o `tv`. */
+    var onboardingDevice: String
+        get() = prefs.getString(KEY_ONBOARDING_DEVICE, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_ONBOARDING_DEVICE, value).apply() }
+
     fun toCloudMap(): Map<String, Any> = mapOf(
         "subtitleLanguage" to subtitleLanguage,
         "autoSubtitles" to autoSubtitles,
@@ -130,6 +140,8 @@ class StreamNextPreferences(context: Context) {
         private const val KEY_TELEMETRY_ENABLED = "telemetry_enabled"
         private const val KEY_OPENSUBTITLES_API_KEY = "opensubtitles_api_key"
         private const val KEY_AUTO_NEXT_DOWNLOAD = "auto_next_episode_download"
+        private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed_v1"
+        private const val KEY_ONBOARDING_DEVICE = "onboarding_device"
 
         @Volatile private var instance: StreamNextPreferences? = null
 

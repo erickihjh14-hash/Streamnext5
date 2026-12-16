@@ -83,6 +83,14 @@ tú configuras desde tus propias fuentes y add-ons.
 | 🛡️ **Verificable** | ✅ APK firmado + hash SHA-256 en cada Release | ❌ Descargas sin comprobar |
 | 🆓 **Precio** | ✅ **Gratis** (sin tiendas ni suscripción) | 💸 Suscripción mensual |
 
+## 🎬 Se ve y se oye mejor, sin tocar nada
+
+- **Video más fluido a 60/120 FPS** — tus películas y series se ven sin tirones, como en el cine. 📺
+- **Colores y nitidez mejorados en tiempo real** — imagen más viva y limpia, ajustada sola según tu teléfono (en gama baja arranca sin efectos para que no se trabe).
+- **Compatible con tu control remoto de TV** — en Fire TV/Android TV todo se mueve con el mando, sin tocar la pantalla.
+- **Descargas para ver sin internet** — guarda lo que quieras ver en el avión, el camión o donde no haya señal.
+- **Se actualiza sola** — y si una fuente cambia su web, la app se repara sin que descargues nada nuevo.
+
 ## ✨ Qué hace
 
 - 🎬 **Catálogo unificado** — busca en varias fuentes a la vez, ordena por

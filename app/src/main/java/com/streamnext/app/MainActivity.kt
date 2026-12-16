@@ -416,6 +416,21 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
                 )
             }
         }
+        // Bienvenida la primera vez (3 pantallas): dispositivo + idioma + fuentes.
+        var showWelcomeOnboarding by remember { mutableStateOf(false) }
+        LaunchedEffect(user, localSession.isActive) {
+            if ((user != null || localSession.isActive) &&
+                !com.streamnext.app.features.StreamNextPreferences.get(context).onboardingCompleted
+            ) {
+                showWelcomeOnboarding = true
+            }
+        }
+        if (showWelcomeOnboarding) {
+            com.streamnext.app.ui.components.WelcomeOnboardingDialog(
+                onFinished = { showWelcomeOnboarding = false }
+            )
+        }
+
         // Actualización obligatoria (no descartable) y oferta opcional.
         val mandatory = mandatoryStatus
         if (mandatory != null) {

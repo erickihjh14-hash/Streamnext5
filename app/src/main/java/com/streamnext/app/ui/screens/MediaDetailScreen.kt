@@ -600,7 +600,8 @@ fun MediaDetailScreen(
                                             context = context,
                                             detailUrl = item.detailUrl,
                                             title = item.title,
-                                            positionMs = 0L
+                                            positionMs = 0L,
+                                            synopsis = item.synopsis
                                         )
                                     },
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),

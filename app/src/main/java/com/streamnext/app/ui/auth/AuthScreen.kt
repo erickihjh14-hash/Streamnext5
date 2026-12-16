@@ -340,31 +340,28 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                OutlinedButton(
+                Button(
                     onClick = {
                         focusManager.clearFocus()
-                        onNonGoogleSignIn(localProfileName)
+                        onNonGoogleSignIn(localProfileName.trim().ifBlank { "Invitado" })
                     },
                     enabled = !isSigningIn,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(54.dp)
                         .tvFocusRing(shape = MaterialTheme.shapes.medium)
                         .testTag("non_google_sign_in_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Language,
+                        imageVector = Icons.Rounded.PersonOutline,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Iniciar sesión sin Google",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "Entrar como invitado · Sin registro",
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
 

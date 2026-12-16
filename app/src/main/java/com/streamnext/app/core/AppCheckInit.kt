@@ -5,8 +5,8 @@ import android.content.Intent
 import android.util.Log
 import com.streamnext.app.BuildConfig
 import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.AppCheckProviderFactory
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 
 private const val TAG = "AppCheckInit"
@@ -41,10 +41,22 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.w(TAG, "No debug token found in Intent extra.")
             }
 
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            // Por reflexión a propósito: la librería debug es
+            // `debugImplementation` (no va en el APK release), así que una
+            // referencia directa rompía compileReleaseKotlin. En release
+            // esta rama ni se ejecuta (BuildConfig.DEBUG == false).
+            val factory = runCatching {
+                val clazz = Class.forName(
+                    "com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory"
+                )
+                clazz.getMethod("getInstance").invoke(null) as AppCheckProviderFactory
+            }.getOrNull()
+            if (factory != null) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(factory)
+                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            } else {
+                Log.w(TAG, "DebugAppCheckProviderFactory no disponible en este build.")
+            }
         } else {
             val resId = context.resources.getIdentifier(
                 RECAPTCHA_SITE_KEY_RES,

@@ -36,12 +36,27 @@ object ShareLinks {
         return u.build().toString()
     }
 
-    fun buildShareText(detailUrl: String, title: String, positionMs: Long): String {
+    /** Descarga oficial: cada usuario que comparte se vuelve promotor orgánico. */
+    const val DOWNLOAD_URL =
+        "https://github.com/erickihjh14-hash/Streamnext5/releases/latest"
+
+    fun buildShareText(
+        detailUrl: String,
+        title: String,
+        positionMs: Long,
+        synopsis: String = ""
+    ): String {
         val link = buildLink(detailUrl, title, positionMs)
         val mm = (positionMs / 60_000L).coerceAtLeast(0L)
         val ss = ((positionMs / 1000L) % 60).coerceAtLeast(0L)
         val stamp = if (positionMs > 0) " (desde ${mm}:${ss.toString().padStart(2, '0')})" else ""
-        return "Mira \"$title\" en StreamNext$stamp\n$link"
+        val cleanSynopsis = synopsis.trim().replace(Regex("\\s+"), " ").take(160)
+        return buildString {
+            append("Mira \"$title\" en StreamNext$stamp")
+            if (cleanSynopsis.isNotBlank()) append("\n$cleanSynopsis")
+            append("\n$link")
+            append("\nDescarga StreamNext gratis (Android/Fire TV): $DOWNLOAD_URL")
+        }
     }
 
     fun parse(uri: Uri?): SharedWatchLink? {
@@ -57,8 +72,8 @@ object ShareLinks {
     fun parse(intent: Intent?): SharedWatchLink? =
         parse(intent?.data)
 
-    fun shareIntent(context: Context, detailUrl: String, title: String, positionMs: Long): Intent {
-        val text = buildShareText(detailUrl, title, positionMs)
+    fun shareIntent(context: Context, detailUrl: String, title: String, positionMs: Long, synopsis: String = ""): Intent {
+        val text = buildShareText(detailUrl, title, positionMs, synopsis)
         return Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
@@ -66,8 +81,8 @@ object ShareLinks {
         }
     }
 
-    fun launchShare(context: Context, detailUrl: String, title: String, positionMs: Long) {
-        val intent = shareIntent(context, detailUrl, title, positionMs)
+    fun launchShare(context: Context, detailUrl: String, title: String, positionMs: Long, synopsis: String = "") {
+        val intent = shareIntent(context, detailUrl, title, positionMs, synopsis)
         runCatching {
             context.startActivity(
                 Intent.createChooser(intent, "Compartir en StreamNext")
