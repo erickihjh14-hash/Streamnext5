@@ -451,6 +451,10 @@ class StreamFlixSearchScreenTest {
         composeTestRule.waitForIdle()
         // Matching site group + title are displayed
         composeTestRule.onNodeWithText("Cuevana 3 - 1 resultado").assertIsDisplayed()
+        // Igual que en el test hermano: la franja de progreso puede dejar el
+        // resultado bajo el pliegue en CI; scroll hasta él antes de afirmar.
+        composeTestRule.onNodeWithTag("search_global_results_list")
+            .performScrollToNode(androidx.compose.ui.test.hasText("Interstellar"))
         composeTestRule.onNodeWithText("Interstellar").assertIsDisplayed()
         composeTestRule.onNodeWithTag("search_site_coverage_button").assertIsDisplayed()
 
