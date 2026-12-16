@@ -29,6 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -40,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cache
 import okhttp3.CacheControl
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.Cookie
@@ -767,7 +770,7 @@ class DefaultWebPageFetcher(
         builder.header("Range", "bytes=0-262143")
         val startedNs = System.nanoTime()
         val bytes = runCatching {
-            client.newCall(builder.build()).execute().use { resp ->
+            client.newCall(builder.build()).executeCancellable().use { resp ->
                 if (resp.code !in 200..299) return@use 0
                 resp.body?.bytes()?.size ?: 0
             }
@@ -844,6 +847,23 @@ class DefaultWebPageFetcher(
         runCatching { CookieManager.getInstance().removeAllCookies(null) }
     }
 
+    /**
+     * [execute] bloqueante pero cancelable: registra el [Call] en el Job
+     * actual para que un timeout/cancelación de la corrutina corte la llamada
+     * HTTP al instante. Sin esto, `execute()` ignoraba la cancelación y el
+     * presupuesto de resolución no podía cortar nada (spinner infinito).
+     */
+    private suspend fun Call.executeCancellable(): Response {
+        val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause is CancellationException) runCatching { cancel() }
+        }
+        return try {
+            execute()
+        } finally {
+            handle.dispose()
+        }
+    }
+
     private suspend fun executeWithRetry(
         request: Request,
         maxRetries: Int = 1,
@@ -869,7 +889,7 @@ class DefaultWebPageFetcher(
                 else -> client
             }
             try {
-                val response = activeClient.newCall(request).execute()
+                val response = activeClient.newCall(request).executeCancellable()
                 deadHostsUntilMs.remove(hostKey)
                 if (!useFastTimeouts && response.code in RETRYABLE_HTTP_CODES && attempt < maxRetries) {
                     response.close()
@@ -1095,7 +1115,7 @@ class DefaultWebPageFetcher(
                             }
                             .build()
                         val altSuccessBody = runCatching {
-                            http1Client.newCall(altReq).execute().use { altResp ->
+                            http1Client.newCall(altReq).executeCancellable().use { altResp ->
                                 val altCt = altResp.header("Content-Type").orEmpty().lowercase()
                                 val altFinal = altResp.request.url.toString()
                                 if (altResp.isSuccessful && isBinaryMediaContentType(altCt, altFinal)) {
@@ -1241,7 +1261,7 @@ class DefaultWebPageFetcher(
                 val body = response.body?.string().orEmpty()
                 if (response.isSuccessful) return@runCatching body
                 if (response.code in setOf(401, 403, 406)) {
-                    http1Client.newCall(buildPostRequest(altUa)).execute().use { altResp ->
+                    http1Client.newCall(buildPostRequest(altUa)).executeCancellable().use { altResp ->
                         return@runCatching if (altResp.isSuccessful) altResp.body?.string().orEmpty() else ""
                     }
                 }
@@ -1301,7 +1321,7 @@ class DefaultWebPageFetcher(
                             if (origin.isNotBlank()) header("Referer", "$origin/")
                         }
                         .build()
-                    http1Client.newCall(retryReq).execute().use { retryResp ->
+                    http1Client.newCall(retryReq).executeCancellable().use { retryResp ->
                         val retryFinal = retryResp.request.url.toString()
                         val retryCt = retryResp.header("Content-Type").orEmpty().lowercase()
                         if (retryResp.isSuccessful) {
@@ -1380,7 +1400,7 @@ class DefaultWebPageFetcher(
                 if (initial.isSuccessful) return@runCatching initial.body?.string().orEmpty()
                 if (initial.code in setOf(401, 403, 406)) {
                     val altReq = buildRequest().newBuilder().header("User-Agent", MOBILE_UA).build()
-                    http1Client.newCall(altReq).execute().use { altResp ->
+                    http1Client.newCall(altReq).executeCancellable().use { altResp ->
                         return@runCatching if (altResp.isSuccessful) altResp.body?.string().orEmpty() else ""
                     }
                 }
@@ -1593,7 +1613,7 @@ class DefaultWebPageFetcher(
                 // Directly read up to 32 KB of playlist to validate #EXTM3U integrity & VOD duration
                 result = probeViaGet(probeClient)
             } else {
-                val headOutcome = probeClient.newCall(buildBaseRequest().head().build()).execute().use { headResp ->
+                val headOutcome = probeClient.newCall(buildBaseRequest().head().build()).executeCancellable().use { headResp ->
                     val headCode = headResp.code
                     val headCt = headResp.header("Content-Type").orEmpty()
                     val headBytes = extractTotalBytes(headResp, wasRangeRequest = false)

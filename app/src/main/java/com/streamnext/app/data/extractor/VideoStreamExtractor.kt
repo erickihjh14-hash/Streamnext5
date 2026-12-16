@@ -257,16 +257,24 @@ class VideoStreamExtractor(
                             }
                         } else {
                             try {
-                                unwrapEmbedRecursive(
-                                    embedUrl = candidate.embedUrl,
-                                    refererUrl = candidate.refererUrl,
-                                    labelPrefix = candidate.label,
-                                    useDesktopMode = useDesktopMode,
-                                    depth = 0,
-                                    out = serverOut,
-                                    seen = localSeen,
-                                    rootPageUrl = pageUrl
-                                )
+                                // Techo duro por servidor: sin esto, un embed con
+                                // interstitials lentos mantenía vivo su trabajo
+                                // mucho más allá del presupuesto global y la
+                                // resolución entera (y el spinner) no cortaba.
+                                // El fetcher ahora cancela sus llamadas HTTP al
+                                // cancelarse la corrutina, así el corte es real.
+                                withTimeoutOrNull(budget.remainingMs().coerceAtLeast(3_000L)) {
+                                    unwrapEmbedRecursive(
+                                        embedUrl = candidate.embedUrl,
+                                        refererUrl = candidate.refererUrl,
+                                        labelPrefix = candidate.label,
+                                        useDesktopMode = useDesktopMode,
+                                        depth = 0,
+                                        out = serverOut,
+                                        seen = localSeen,
+                                        rootPageUrl = pageUrl
+                                    )
+                                }
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (_: Throwable) {
@@ -1866,6 +1874,10 @@ class VideoStreamExtractor(
         val seen = HashSet<String>()
         val cloudEngine = CloudDirectExtractionEngine(fetcher)
 
+        // Techo duro global de la resolución bajo demanda: las fases son
+        // secuenciales y sin techo el usuario esperaba sin respuesta ante
+        // cualquier host lento. Al cortarse se conserva lo ya resuelto.
+        withTimeoutOrNull(45_000L) {
         // 1. Motor Cloud-API / Protocolo directo sin WebView (Pixeldrain, GDrive, Archive, BunnyCDN, Vimeo, VidSrc, VidLink, EmbedSu, MegaCloud)
         runCatching {
             cloudEngine.tryExtractDirectByProtocol(
@@ -1930,6 +1942,7 @@ class VideoStreamExtractor(
                 )
             }
         }
+        } // fin withTimeoutOrNull(45s)
 
         val finalStreams = rankAndDeduplicateStreams(out).filter {
             MediaUrlSanitizer.isValidPlayableUri(it.url) && !isLikelyNonVideoAssetOrSegmentOrTrailer(it.url)
